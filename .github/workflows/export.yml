@@ -213,8 +213,22 @@ jobs:
           test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/android_debug.apk || { echo "Android export template missing"; exit 1; }
 
       - name: Export Android APK (debug)
+        env:
+          # FIX-18c: pass the fixed debug keystore as ABSOLUTE paths via
+          # Godot's documented env-var overrides. The preset's
+          # res://keystore/debug.keystore did NOT take effect in CI
+          # (fix-18 APK was signed with a fresh random key 5231e3c7,
+          # not the keystore's 8e22de85), so Gradle fell back to the
+          # runner's auto-generated ~/.android/debug.keystore. The env
+          # vars override the preset (get_or_env) and bypass res://
+          # resolution entirely. This is a DEBUG keystore (password
+          # "android", the standard debug password) — not a secret.
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/keystore/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p export/android
+          test -f keystore/debug.keystore || { echo "fixed debug keystore missing from checkout"; exit 1; }
           timeout 1800 godot --headless --path . --install-android-build-template --export-debug "Android" export/android/AURORA_VALE-debug.apk 2>&1 | tee export-android.log; test ${PIPESTATUS[0]} -eq 0
           test -d android/build || { echo "Android build template not installed"; exit 1; }
           ls -lh export/android/
