@@ -211,6 +211,9 @@ func _enter_playing() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func quit_to_menu() -> void:
+	# FIX-12: auto-save on quit, so progress is never lost when the
+	# player quits from the pause menu (the manual Save button is gone).
+	save_now()
 	Game.set_state(Game.State.MENU)
 	Game.driving = false
 	player.visible = true

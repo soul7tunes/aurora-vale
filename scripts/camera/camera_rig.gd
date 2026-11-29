@@ -14,6 +14,7 @@ var _spring: SpringArm3D
 var _camera: Camera3D
 var _base_fov := 70.0
 var _orbit_angle: float = 0.0
+var _time_since_look: float = 99.0
 
 func _ready() -> void:
 	_spring = SpringArm3D.new()
@@ -34,6 +35,7 @@ func get_camera() -> Camera3D:
 func add_look(delta_yaw: float, delta_pitch: float) -> void:
 	yaw -= delta_yaw
 	pitch = clampf(pitch - delta_pitch, -1.2, 0.6)
+	_time_since_look = 0.0
 
 func _process(delta: float) -> void:
 	if menu_orbit:
@@ -48,6 +50,18 @@ func _process(delta: float) -> void:
 	var desired_len := 9.5 if driving else 6.5
 	var desired_height := 3.2 if driving else 2.2
 	var k := 1.0 - exp(-6.0 * delta)
+	# FIX-12 chase camera: while driving, the view eases around to face
+	# the direction the vehicle is actually travelling, so a turn swings
+	# the camera behind the truck like a normal driving game. Gentle
+	# (1.2/s) so it never fights the player; any manual look (mouse or
+	# right-half drag) pauses it for 1.5 s. On foot the camera stays
+	# fully manual, as in a normal third-person game.
+	_time_since_look += delta
+	if driving and target is VehicleBody3D and _time_since_look > 1.5:
+		var v := (target as VehicleBody3D).linear_velocity
+		if v.length() > 2.0:
+			var target_yaw := atan2(-v.x, -v.z)
+			yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-1.2 * delta))
 	# Follow position with damping; look direction from yaw/pitch.
 	var focus: Vector3 = target.global_position + Vector3(0, desired_height, 0)
 	global_position = global_position.lerp(focus, k)

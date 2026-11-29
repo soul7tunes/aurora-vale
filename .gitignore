@@ -6,3 +6,5 @@ assets-staging/
 *.jks
 local/
 addons/terrain_3d/
+assets/logo/
+audio/

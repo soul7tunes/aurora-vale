@@ -1,8 +1,10 @@
 extends Node
-# AudioManager — 100% synthesized original audio. No downloaded clips, no
-# copyrighted material. All streams are generated in code at boot:
-# UI click, coin chime, mission chime, engine loop (pitch follows speed),
-# ambient pad loop (soft major-chord pad). Buses: Master/Music/SFX/UI.
+# AudioManager — synthesized SFX + engine loop (generated in code at boot),
+# plus a real licensed music track. Music: "Heroic Age" by Kevin MacLeod
+# (incompetech.com), CC-BY 3.0 — attribution is in the settings screen.
+# The track is downloaded by CI into res://audio/music_main.ogg; if it is
+# missing (e.g. a local checkout without the release assets) the old
+# synthesized pad loop is used as a fallback. Buses: Master/Music/SFX/UI.
 
 var _sfx_player: AudioStreamPlayer
 var _ui_player: AudioStreamPlayer
@@ -12,7 +14,7 @@ var _click_stream: AudioStreamWAV
 var _coin_stream: AudioStreamWAV
 var _chime_stream: AudioStreamWAV
 var _engine_stream: AudioStreamWAV
-var _music_stream: AudioStreamWAV
+var _music_stream: AudioStream
 
 func _ready() -> void:
 	_sfx_player = AudioStreamPlayer.new()
@@ -31,7 +33,14 @@ func _ready() -> void:
 	_coin_stream = _make_tone([1318.5, 1760.0], 0.22, 0.4, 0.09)
 	_chime_stream = _make_tone([523.25, 659.25, 783.99, 1046.5], 0.7, 0.4, 0.11)
 	_engine_stream = _make_engine_loop()
-	_music_stream = _make_pad_loop()
+	# Real music track (CC-BY, see header). Loop it; fall back to the
+	# synthesized pad if the release asset was not downloaded.
+	var track := load("res://audio/music_main.ogg") as AudioStreamOggVorbis
+	if track != null:
+		track.loop = true
+		_music_stream = track
+	else:
+		_music_stream = _make_pad_loop()
 	_engine_player.stream = _engine_stream
 	_engine_player.volume_db = -18.0
 	_music_player.stream = _music_stream

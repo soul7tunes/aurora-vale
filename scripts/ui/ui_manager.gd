@@ -119,6 +119,17 @@ func _build_menu() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	center.add_child(vb)
+	# The game's own sign: logo mark above the title (FIX-12). The texture
+	# is downloaded by CI into assets/logo/; if it is missing the menu
+	# still works with the text title alone.
+	var mark_tex := load("res://assets/logo/aurora-vale-mark.png") as Texture2D
+	if mark_tex != null:
+		var mark := TextureRect.new()
+		mark.texture = mark_tex
+		mark.custom_minimum_size = Vector2(300, 159)
+		mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		vb.add_child(mark)
 	var title := _title_label("AURORA VALE", 64)
 	vb.add_child(title)
 	var sub := _title_label("The valley went dark. You drive the light back.", 18)
@@ -316,10 +327,9 @@ func _build_pause() -> void:
 	var resume_btn := _make_button("Resume")
 	resume_btn.pressed.connect(func() -> void: main_ref.resume_game())
 	vb.add_child(resume_btn)
-	var save_btn := _make_button("Save Game", false)
-	save_btn.pressed.connect(func() -> void:
-		main_ref.save_now())
-	vb.add_child(save_btn)
+	# FIX-12: no separate Save button — quitting auto-saves (main.gd
+	# quit_to_menu calls save_now), and missions auto-save on complete.
+	# The pause menu is now just Resume / Settings / Quit.
 	var settings_btn := _make_button("Settings", false)
 	settings_btn.pressed.connect(func() -> void: _show_settings(true))
 	vb.add_child(settings_btn)
@@ -367,6 +377,21 @@ func _build_settings() -> void:
 		Settings.apply_quality())
 	q_row.add_child(q_opt)
 	vb.add_child(q_row)
+	var speed_row := HBoxContainer.new()
+	var speed_label := Label.new()
+	speed_label.text = "Gaadi top speed"
+	speed_label.add_theme_color_override("font_color", Color.WHITE)
+	speed_row.add_child(speed_label)
+	var speed_opt := OptionButton.new()
+	speed_opt.add_item("40 km/h", 40)
+	speed_opt.add_item("70 km/h", 70)
+	speed_opt.add_item("108 km/h", 108)
+	speed_opt.selected = speed_opt.get_item_index(Settings.top_speed_kmh)
+	speed_opt.item_selected.connect(func(idx: int) -> void:
+		Settings.top_speed_kmh = speed_opt.get_item_id(idx)
+		Settings.save_settings())
+	speed_row.add_child(speed_opt)
+	vb.add_child(speed_row)
 	_add_slider_row(vb, "Music volume", Settings.music_volume, func(v: float) -> void:
 		Settings.music_volume = v
 		Settings.save_settings()
@@ -394,6 +419,11 @@ func _build_settings() -> void:
 		Game.show_touch = on
 		touch_ui.visible = on and Game.state == Game.State.PLAYING)
 	vb.add_child(touch)
+	var credit := Label.new()
+	credit.text = "Music: \"Heroic Age\" — Kevin MacLeod (CC-BY 3.0)"
+	credit.add_theme_color_override("font_color", Color(0.7, 0.72, 0.78))
+	credit.add_theme_font_size_override("font_size", 13)
+	vb.add_child(credit)
 	var back_btn := _make_button("Back")
 	back_btn.pressed.connect(func() -> void: _hide_settings())
 	vb.add_child(back_btn)
@@ -444,11 +474,16 @@ func _build_touch() -> void:
 	var base_draw := ColorRect.new()
 	# Dark base: reads on pale day ground AND on dark night ground
 	# (a white base vanished against the pale valley floor).
+	# FIX-12: children MUST ignore the mouse, or they swallow every
+	# touch themselves and the base's gui_input never fires — the
+	# joystick was completely dead (knob + base both default to STOP).
 	base_draw.color = Color(0, 0, 0, 0.35)
+	base_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	base_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_joystick_base.add_child(base_draw)
 	_joystick_knob = ColorRect.new()
 	_joystick_knob.color = Color(1, 1, 1, 0.75)
+	_joystick_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_joystick_knob.size = Vector2(64, 64)
 	_joystick_knob.position = Vector2(48, 48)
 	_joystick_base.add_child(_joystick_knob)
@@ -458,7 +493,10 @@ func _build_touch() -> void:
 	move_label.add_theme_font_size_override("font_size", 14)
 	move_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
 	move_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	move_label.position = Vector2(0, -24)
+	# FIX-12: with a CENTER_BOTTOM anchor the label's left edge sits at
+	# the parent's centre, so offset by -half the width to truly centre it
+	# (it used to render half-clipped off the right edge of the base).
+	move_label.position = Vector2(-80, -24)
 	move_label.size = Vector2(160, 20)
 	move_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_joystick_base.add_child(move_label)
@@ -479,7 +517,26 @@ func _build_touch() -> void:
 	var act_b := _touch_button("E", Vector2(-290, -300), Vector2(70, 60))
 	act_b.pressed.connect(func() -> void: Game.touch_interact = true)
 	touch_ui.add_child(act_b)
-	var pause_b := _touch_button("II", Vector2(-70, 14), Vector2(56, 44))
+	# Steering buttons (bottom-centre): hold to steer left / right while
+	# driving. The joystick's X axis steers too; these make it obvious.
+	var steer_l := _touch_button("◀", Vector2(-85, -140), Vector2(70, 70), Control.PRESET_CENTER_BOTTOM)
+	steer_l.button_down.connect(func() -> void: Game.touch_steer = -1.0)
+	steer_l.button_up.connect(func() -> void: Game.touch_steer = 0.0)
+	touch_ui.add_child(steer_l)
+	var steer_r := _touch_button("▶", Vector2(15, -140), Vector2(70, 70), Control.PRESET_CENTER_BOTTOM)
+	steer_r.button_down.connect(func() -> void: Game.touch_steer = 1.0)
+	steer_r.button_up.connect(func() -> void: Game.touch_steer = 0.0)
+	touch_ui.add_child(steer_r)
+	# Reverse (bottom-right, next to BRAKE): hold to back up. Reverse
+	# speed is auto-limited to ~20 km/h by the vehicle.
+	var rev_b := _touch_button("REV", Vector2(-380, -210), Vector2(80, 70))
+	rev_b.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
+	rev_b.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
+	touch_ui.add_child(rev_b)
+	# FIX-12: the pause button was anchored BOTTOM_RIGHT with a positive
+	# y offset, so it sat BELOW the bottom edge — invisible and untappable
+	# on every phone. It now sits top-right, just under the clock/coins.
+	var pause_b := _touch_button("II", Vector2(-70, 58), Vector2(56, 44), Control.PRESET_TOP_RIGHT)
 	pause_b.pressed.connect(func() -> void:
 		if Game.state == Game.State.PLAYING:
 			main_ref.pause_game())
@@ -487,10 +544,10 @@ func _build_touch() -> void:
 	touch_ui.visible = false
 	add_child(touch_ui)
 
-func _touch_button(text: String, pos: Vector2, size: Vector2) -> Button:
+func _touch_button(text: String, pos: Vector2, size: Vector2, anchor: int = Control.PRESET_BOTTOM_RIGHT) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	b.set_anchors_preset(anchor)
 	b.position = pos
 	b.size = size
 	_style_button(b, true)
@@ -512,7 +569,10 @@ func _on_joystick_input(event: InputEvent) -> void:
 		var sd := event as InputEventScreenDrag
 		if sd.index != _joy_touch_index:
 			return
-		var local: Vector2 = _joystick_base.get_local_mouse_position() - Vector2(80, 80)
+		# FIX-12: use the drag event's own position. get_local_mouse_position()
+		# follows the mouse, which a touch-only phone never moves, so the
+		# knob math was reading a stale (0,0) on real devices.
+		var local: Vector2 = _joystick_base.get_global_transform_with_canvas().affine_inverse() * sd.position - Vector2(80, 80)
 		var clamped := local.limit_length(56.0)
 		_joystick_knob.position = Vector2(48, 48) + clamped
 		var v := clamped / 56.0

@@ -7,7 +7,7 @@ extends VehicleBody3D
 
 const ENGINE_FORCE := 2600.0
 const BRAKE_FORCE := 60.0
-const MAX_SPEED_MS := 30.0  # ~108 km/h
+const REVERSE_MAX_MS := 5.5  # ~20 km/h auto-limit on reverse (FIX-12)
 const STEER_MAX_LOW := 0.55
 const STEER_MAX_HIGH := 0.14
 
@@ -182,19 +182,29 @@ func _physics_process(delta: float) -> void:
 		brake_in = Game.touch_brake
 	var speed_ms := linear_velocity.length()
 	speed_kmh = speed_ms * 3.6
+	# Top speed comes from Settings (FIX-12): 40 / 70 / 108 km/h.
+	var max_speed_ms: float = float(Settings.top_speed_kmh) / 3.6
 	# Speed-sensitive steering: full lock parked, tight at speed.
-	var steer_max := lerpf(STEER_MAX_LOW, STEER_MAX_HIGH, clampf(speed_ms / MAX_SPEED_MS, 0.0, 1.0))
+	var steer_max := lerpf(STEER_MAX_LOW, STEER_MAX_HIGH, clampf(speed_ms / max_speed_ms, 0.0, 1.0))
 	var target_steer := steer_input * steer_max
 	_steer = move_toward(_steer, target_steer, 3.0 * delta)
 	steering = _steer
-	# Engine: force falls off near top speed; reverse via brake input when slow.
+	# Engine: force falls off near top speed; reverse via brake input or
+	# the REV touch button when slow. Reverse is auto-limited to ~20 km/h.
+	var reverse_in := Game.touch_reverse
 	if brake_in > 0.1 and speed_ms < 0.5 and throttle < 0.1:
 		engine_force = -ENGINE_FORCE * 0.45 * brake_in
 		brake = 0.0
+	elif reverse_in > 0.1 and speed_ms < 0.5 and throttle < 0.1:
+		engine_force = -ENGINE_FORCE * 0.45 * reverse_in
+		brake = 0.0
 	else:
-		var falloff := clampf(1.0 - speed_ms / MAX_SPEED_MS, 0.0, 1.0)
+		var falloff := clampf(1.0 - speed_ms / max_speed_ms, 0.0, 1.0)
 		engine_force = ENGINE_FORCE * throttle * (0.35 + 0.65 * falloff)
 		brake = BRAKE_FORCE * brake_in
+	if engine_force < 0.0 and speed_ms > REVERSE_MAX_MS:
+		engine_force = 0.0
+		brake = BRAKE_FORCE * 0.5
 	if Input.is_action_pressed("handbrake"):
 		brake = BRAKE_FORCE * 1.5
 		for w in _wheels:
@@ -207,7 +217,7 @@ func _physics_process(delta: float) -> void:
 		_engine_started = true
 		AudioManager.start_engine()
 	if _engine_started:
-		AudioManager.set_engine_speed(speed_ms, MAX_SPEED_MS)
+		AudioManager.set_engine_speed(speed_ms, max_speed_ms)
 	if Input.is_action_just_pressed("headlights"):
 		set_headlights(not headlights_on)
 	if Input.is_action_just_pressed("horn"):

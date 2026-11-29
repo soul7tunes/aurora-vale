@@ -12,6 +12,7 @@ var sfx_volume: float = 0.8
 var ui_volume: float = 0.8
 var invert_y: bool = false
 var camera_sensitivity: float = 1.0
+var top_speed_kmh: int = 108
 var font_scale: float = 1.0
 var subtitles: bool = true
 
@@ -76,6 +77,7 @@ func save_settings() -> void:
 	cfg.set_value("audio", "ui_volume", ui_volume)
 	cfg.set_value("controls", "invert_y", invert_y)
 	cfg.set_value("controls", "camera_sensitivity", camera_sensitivity)
+	cfg.set_value("controls", "top_speed_kmh", top_speed_kmh)
 	cfg.set_value("accessibility", "font_scale", font_scale)
 	cfg.set_value("accessibility", "subtitles", subtitles)
 	cfg.save(SETTINGS_PATH)
@@ -90,5 +92,6 @@ func load_settings() -> void:
 	ui_volume = float(cfg.get_value("audio", "ui_volume", 0.8))
 	invert_y = bool(cfg.get_value("controls", "invert_y", false))
 	camera_sensitivity = float(cfg.get_value("controls", "camera_sensitivity", 1.0))
+	top_speed_kmh = int(cfg.get_value("controls", "top_speed_kmh", 108))
 	font_scale = float(cfg.get_value("accessibility", "font_scale", 1.0))
 	subtitles = bool(cfg.get_value("accessibility", "subtitles", true))
