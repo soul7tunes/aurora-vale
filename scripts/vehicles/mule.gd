@@ -2,12 +2,13 @@ class_name Mule
 extends VehicleBody3D
 # The Mule — starter pickup. VehicleBody3D + 4 VehicleWheel3D, arcade tuned:
 # gravity 2x (engine gravity scale), low centre of mass, speed-sensitive
-# steering, engine force with a top speed, brake + handbrake drift.
+# steering, engine force with a top speed, handbrake drift. No separate
+# brake (FIX-16: the BRAKE button became REV) — reverse is the brake:
+# it first stops forward motion, then drives back at full speed.
 # Procedural body: teal pickup with bed, parcel crate, headlights, tail lights.
 
 const ENGINE_FORCE := 2600.0
 const BRAKE_FORCE := 60.0
-const REVERSE_MAX_MS := 5.5  # ~20 km/h auto-limit on reverse (FIX-12)
 const STEER_MAX_LOW := 0.55
 const STEER_MAX_HIGH := 0.14
 
@@ -175,11 +176,18 @@ func _physics_process(delta: float) -> void:
 	if absf(Game.touch_steer) > 0.05:
 		steer_input = Game.touch_steer
 	var throttle := Input.get_action_strength("move_forward")
-	var brake_in := Input.get_action_strength("move_back")
+	var reverse_in := Input.get_action_strength("move_back")
 	if Game.touch_throttle > 0.05:
 		throttle = Game.touch_throttle
-	if Game.touch_brake > 0.05:
-		brake_in = Game.touch_brake
+	if Game.touch_reverse > 0.05:
+		reverse_in = Game.touch_reverse
+	# FIX-16: the joystick's Y axis drives the vehicle too — push UP to
+	# go forward, push DOWN to reverse. Before, only touch_steer (X) was
+	# read, so the joystick could steer but never reverse the vehicle.
+	var joy_forward := clampf(-Game.touch_move.y, 0.0, 1.0)
+	var joy_reverse := clampf(Game.touch_move.y, 0.0, 1.0)
+	throttle = maxf(throttle, joy_forward)
+	reverse_in = maxf(reverse_in, joy_reverse)
 	var speed_ms := linear_velocity.length()
 	speed_kmh = speed_ms * 3.6
 	# Top speed comes from Settings (FIX-12): 40 / 70 / 108 km/h.
@@ -189,22 +197,20 @@ func _physics_process(delta: float) -> void:
 	var target_steer := steer_input * steer_max
 	_steer = move_toward(_steer, target_steer, 3.0 * delta)
 	steering = _steer
-	# Engine: force falls off near top speed; reverse via brake input or
-	# the REV touch button when slow. Reverse is auto-limited to ~20 km/h.
-	var reverse_in := Game.touch_reverse
-	if brake_in > 0.1 and speed_ms < 0.5 and throttle < 0.1:
-		engine_force = -ENGINE_FORCE * 0.45 * brake_in
-		brake = 0.0
-	elif reverse_in > 0.1 and speed_ms < 0.5 and throttle < 0.1:
-		engine_force = -ENGINE_FORCE * 0.45 * reverse_in
+	# Engine: force falls off near top speed, the SAME both ways
+	# (FIX-16: reverse tops at the same speed as forward — the old
+	# 20 km/h cap and the 0.45 force factor are gone). Reverse also
+	# brakes forward motion: the negative force first stops the
+	# vehicle, then drives it back. No separate brake any more
+	# (FIX-16: BRAKE button became REV); Space = handbrake is the
+	# only brake.
+	var falloff := clampf(1.0 - speed_ms / max_speed_ms, 0.0, 1.0)
+	if reverse_in > 0.1 and throttle < 0.1:
+		engine_force = -ENGINE_FORCE * reverse_in * (0.35 + 0.65 * falloff)
 		brake = 0.0
 	else:
-		var falloff := clampf(1.0 - speed_ms / max_speed_ms, 0.0, 1.0)
 		engine_force = ENGINE_FORCE * throttle * (0.35 + 0.65 * falloff)
-		brake = BRAKE_FORCE * brake_in
-	if engine_force < 0.0 and speed_ms > REVERSE_MAX_MS:
-		engine_force = 0.0
-		brake = BRAKE_FORCE * 0.5
+		brake = 0.0
 	if Input.is_action_pressed("handbrake"):
 		brake = BRAKE_FORCE * 1.5
 		for w in _wheels:
@@ -212,7 +218,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		for w in _wheels:
 			w.wheel_friction_slip = 2.2
-	_brake_light_mat.emission_energy_multiplier = 2.5 if brake_in > 0.1 or brake > 0.0 else 0.4
+	_brake_light_mat.emission_energy_multiplier = 2.5 if reverse_in > 0.1 or brake > 0.0 else 0.4
 	if not _engine_started and (throttle > 0.1 or speed_ms > 1.0):
 		_engine_started = true
 		AudioManager.start_engine()

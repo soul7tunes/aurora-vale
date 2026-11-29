@@ -37,7 +37,6 @@ var _joy_touch_index: int = -1
 # FIX-15: the touch buttons, re-laid-out per state (driving vs on foot).
 var _gas_btn: Button
 var _brake_btn: Button
-var _rev_btn: Button
 var _light_btn: Button
 var _act_btn: Button
 var _jump_btn: Button
@@ -539,27 +538,24 @@ func _build_touch() -> void:
 	_joystick_base.gui_input.connect(_on_joystick_input)
 	touch_ui.add_child(_joystick_base)
 	# FIX-15 (Sample C Minimal): two button sets, one per state.
-	# Driving: big gold GAS, red BRAKE, REV (back), LIGHT, E, JUMP.
+	# Driving: big gold GAS, REV (back, full speed), LIGHT, E, JUMP.
 	# On foot: big E, JUMP, RUN (sprint). E + JUMP are the same buttons,
 	# repositioned when the state changes (see _layout_touch). The ◀ ▶
 	# steer buttons are gone — the joystick's X axis steers (Sample C
 	# has none). Pause moved to the top-right pill in the HUD.
-	var red := Color(0.72, 0.16, 0.12)
 	_gas_btn = _touch_button("GAS", Vector2(-130, -140), Vector2(110, 110), Control.PRESET_BOTTOM_RIGHT, GOLD)
 	_gas_btn.add_theme_font_size_override("font_size", 24)
 	_gas_btn.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
 	_gas_btn.button_up.connect(func() -> void: Game.touch_throttle = 0.0)
 	touch_ui.add_child(_gas_btn)
-	_brake_btn = _touch_button("BRAKE", Vector2(-230, -130), Vector2(80, 70), Control.PRESET_BOTTOM_RIGHT, red)
-	_brake_btn.button_down.connect(func() -> void: Game.touch_brake = 1.0)
-	_brake_btn.button_up.connect(func() -> void: Game.touch_brake = 0.0)
+	# FIX-16: no separate BRAKE any more — the button in the brake's
+	# spot IS the reverse (REV). Hold it to go back at full speed
+	# (same top speed as forward); it also brakes forward motion.
+	# The old separate REV button is gone.
+	_brake_btn = _touch_button("REV", Vector2(-230, -130), Vector2(80, 70))
+	_brake_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
+	_brake_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
 	touch_ui.add_child(_brake_btn)
-	# REV = the back button: hold to reverse. Reverse speed is
-	# auto-limited to ~20 km/h by the vehicle.
-	_rev_btn = _touch_button("REV", Vector2(-320, -120), Vector2(70, 60))
-	_rev_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
-	_rev_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
-	touch_ui.add_child(_rev_btn)
 	# LIGHT: toggles the Mule's headlights (SpotLight3D beams, range
 	# 28 m). Keyboard L does the same; the button is the touch route.
 	_light_btn = _touch_button("LIGHT", Vector2(-410, -120), Vector2(70, 60))
@@ -609,7 +605,6 @@ func _layout_touch() -> void:
 	var d := Game.driving
 	_gas_btn.visible = d
 	_brake_btn.visible = d
-	_rev_btn.visible = d
 	_light_btn.visible = d
 	_run_btn.visible = not d
 	if d:

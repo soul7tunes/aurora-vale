@@ -17,7 +17,6 @@ var shards_collected: int = 0
 # Touch input state, written by the touch UI, read by player/vehicle.
 var touch_move: Vector2 = Vector2.ZERO
 var touch_throttle: float = 0.0
-var touch_brake: float = 0.0
 var touch_steer: float = 0.0
 var touch_reverse: float = 0.0
 var touch_jump: bool = false
