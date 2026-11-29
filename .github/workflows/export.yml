@@ -202,16 +202,11 @@ jobs:
           test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/windows_debug_x86_64.exe || { echo "Windows export template missing"; exit 1; }
           test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/android_debug.apk || { echo "Android export template missing"; exit 1; }
 
-      - name: Install Android build template
-        run: |
-          timeout 600 godot --headless --path . --install-android-build-template
-          test -d android/build || { echo "Android build template not installed"; exit 1; }
-          ls android/
-
       - name: Export Android APK (debug)
         run: |
           mkdir -p export/android
-          timeout 1800 godot --headless --path . --export-debug "Android" export/android/AURORA_VALE-debug.apk 2>&1 | tee export-android.log; test ${PIPESTATUS[0]} -eq 0
+          timeout 1800 godot --headless --path . --install-android-build-template --export-debug "Android" export/android/AURORA_VALE-debug.apk 2>&1 | tee export-android.log; test ${PIPESTATUS[0]} -eq 0
+          test -d android/build || { echo "Android build template not installed"; exit 1; }
           ls -lh export/android/
           file export/android/AURORA_VALE-debug.apk
 
