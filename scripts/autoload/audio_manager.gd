@@ -110,6 +110,20 @@ func _make_pad_loop() -> AudioStreamWAV:
 	wav.data = data
 	return wav
 
+func _exit_tree() -> void:
+	# Stop every player and drop stream refs before the audio server shuts
+	# down. Without this, the still-playing loop playbacks (engine/music)
+	# and their AudioStreamWAV resources leak at exit (ObjectDB warning).
+	for p in [_sfx_player, _ui_player, _engine_player, _music_player]:
+		if p:
+			p.stop()
+			p.stream = null
+	_click_stream = null
+	_coin_stream = null
+	_chime_stream = null
+	_engine_stream = null
+	_music_stream = null
+
 func play_click() -> void:
 	_ui_player.stream = _click_stream
 	_ui_player.volume_db = -12.0 + 20.0 * log(maxf(Settings.ui_volume, 0.001)) / log(10.0)
