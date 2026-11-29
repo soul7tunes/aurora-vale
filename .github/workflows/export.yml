@@ -72,7 +72,7 @@ jobs:
           path: ~/godot-cache
           key: godot-4.4.1-cache-v1
 
-      - name: Download Godot 4.4.1 + export templates
+      - name: Download Godot 4.4.1 (Linux headless)
         run: |
           mkdir -p ~/godot-cache
           if [ ! -s ~/godot-cache/godot.zip ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip; fi
@@ -81,11 +81,6 @@ jobs:
           chmod +x ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
           sudo mv ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          if [ ! -s ~/godot-cache/templates.tpz ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz; fi
-          test -s ~/godot-cache/templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
-          ls -lh ~/godot-cache/templates.tpz
-          godot --headless --export-templates-install ~/godot-cache/templates.tpz
-          ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
@@ -96,12 +91,30 @@ jobs:
           rm -rf demo
 
       - name: Import project (headless)
-        run: godot --headless --path . --import --quit
+        run: timeout 600 godot --headless --path . --import --quit
+
+      - name: Install export templates
+        run: |
+          # Templates are installed by unzipping the .tpz into the
+          # export_templates dir. Do NOT use --export-templates-install:
+          # it is not a Godot 4.4.1 option — the command starts the
+          # engine headless and idles forever instead of installing.
+          # Import runs first so the script class cache is warm.
+          if [ ! -s ~/godot-cache/templates.tpz ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz; fi
+          test -s ~/godot-cache/templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
+          ls -lh ~/godot-cache/templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          rm -rf /tmp/tpz && mkdir -p /tmp/tpz
+          unzip -q -o ~/godot-cache/templates.tpz -d /tmp/tpz
+          if [ -d /tmp/tpz/templates ]; then cp -r /tmp/tpz/templates/. ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/; else cp -r /tmp/tpz/. ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/; fi
+          ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
+          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/windows_debug_x86_64.exe || { echo "Windows export template missing"; exit 1; }
+          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/android_debug.apk || { echo "Android export template missing"; exit 1; }
 
       - name: Export Windows Desktop
         run: |
           mkdir -p export/windows
-          godot --headless --path . --export-release "Windows Desktop" export/windows/AURORA_VALE.exe 2>&1 | tee export-windows.log; test ${PIPESTATUS[0]} -eq 0
+          timeout 1800 godot --headless --path . --export-release "Windows Desktop" export/windows/AURORA_VALE.exe 2>&1 | tee export-windows.log; test ${PIPESTATUS[0]} -eq 0
           ls -lh export/windows/
 
       - name: Upload Windows build
@@ -139,7 +152,7 @@ jobs:
           path: ~/godot-cache
           key: godot-4.4.1-cache-v1
 
-      - name: Download Godot 4.4.1 + export templates
+      - name: Download Godot 4.4.1 (Linux headless)
         run: |
           mkdir -p ~/godot-cache
           if [ ! -s ~/godot-cache/godot.zip ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip; fi
@@ -148,11 +161,6 @@ jobs:
           chmod +x ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
           sudo mv ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          if [ ! -s ~/godot-cache/templates.tpz ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz; fi
-          test -s ~/godot-cache/templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
-          ls -lh ~/godot-cache/templates.tpz
-          godot --headless --export-templates-install ~/godot-cache/templates.tpz
-          ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
 
       - name: Configure Godot Android export settings
         run: |
@@ -174,12 +182,30 @@ jobs:
           rm -rf demo
 
       - name: Import project (headless)
-        run: godot --headless --path . --import --quit
+        run: timeout 600 godot --headless --path . --import --quit
+
+      - name: Install export templates
+        run: |
+          # Templates are installed by unzipping the .tpz into the
+          # export_templates dir. Do NOT use --export-templates-install:
+          # it is not a Godot 4.4.1 option — the command starts the
+          # engine headless and idles forever instead of installing.
+          # Import runs first so the script class cache is warm.
+          if [ ! -s ~/godot-cache/templates.tpz ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz; fi
+          test -s ~/godot-cache/templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
+          ls -lh ~/godot-cache/templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          rm -rf /tmp/tpz && mkdir -p /tmp/tpz
+          unzip -q -o ~/godot-cache/templates.tpz -d /tmp/tpz
+          if [ -d /tmp/tpz/templates ]; then cp -r /tmp/tpz/templates/. ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/; else cp -r /tmp/tpz/. ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/; fi
+          ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
+          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/windows_debug_x86_64.exe || { echo "Windows export template missing"; exit 1; }
+          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/android_debug.apk || { echo "Android export template missing"; exit 1; }
 
       - name: Export Android APK (debug)
         run: |
           mkdir -p export/android
-          godot --headless --path . --export-debug "Android" export/android/AURORA_VALE-debug.apk 2>&1 | tee export-android.log; test ${PIPESTATUS[0]} -eq 0
+          timeout 1800 godot --headless --path . --export-debug "Android" export/android/AURORA_VALE-debug.apk 2>&1 | tee export-android.log; test ${PIPESTATUS[0]} -eq 0
           ls -lh export/android/
           file export/android/AURORA_VALE-debug.apk
 
