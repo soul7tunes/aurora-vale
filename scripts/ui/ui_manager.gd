@@ -430,7 +430,9 @@ func _build_touch() -> void:
 	_joystick_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_joystick_base.mouse_filter = Control.MOUSE_FILTER_STOP
 	var base_draw := ColorRect.new()
-	base_draw.color = Color(1, 1, 1, 0.30)
+	# Dark base: reads on pale day ground AND on dark night ground
+	# (a white base vanished against the pale valley floor).
+	base_draw.color = Color(0, 0, 0, 0.35)
 	base_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_joystick_base.add_child(base_draw)
 	_joystick_knob = ColorRect.new()
