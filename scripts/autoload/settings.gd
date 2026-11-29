@@ -3,6 +3,9 @@ extends Node
 # Persists to user://settings.cfg. Quality changes apply live where possible.
 
 enum Quality { LOW, MEDIUM, HIGH, AUTO }
+enum Steering { BUTTONS, JOYSTICK }
+enum ControlsSide { LEFT, RIGHT }
+enum JoySize { SMALL, MEDIUM, LARGE }
 
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -15,6 +18,12 @@ var camera_sensitivity: float = 1.0
 var top_speed_kmh: int = 108
 var font_scale: float = 1.0
 var subtitles: bool = true
+# FIX-17 touch controls: steering mode (steer buttons vs joystick),
+# controls side (Left = India/UK/Japan, Right = USA/Europe — the
+# layout mirrors, like LHD vs RHD cars), joystick size.
+var steering_mode: int = Steering.BUTTONS
+var controls_side: int = ControlsSide.LEFT
+var joystick_size: int = JoySize.MEDIUM
 
 var _applied_quality: int = Quality.MEDIUM
 
@@ -78,6 +87,9 @@ func save_settings() -> void:
 	cfg.set_value("controls", "invert_y", invert_y)
 	cfg.set_value("controls", "camera_sensitivity", camera_sensitivity)
 	cfg.set_value("controls", "top_speed_kmh", top_speed_kmh)
+	cfg.set_value("controls", "steering_mode", steering_mode)
+	cfg.set_value("controls", "controls_side", controls_side)
+	cfg.set_value("controls", "joystick_size", joystick_size)
 	cfg.set_value("accessibility", "font_scale", font_scale)
 	cfg.set_value("accessibility", "subtitles", subtitles)
 	cfg.save(SETTINGS_PATH)
@@ -93,5 +105,8 @@ func load_settings() -> void:
 	invert_y = bool(cfg.get_value("controls", "invert_y", false))
 	camera_sensitivity = float(cfg.get_value("controls", "camera_sensitivity", 1.0))
 	top_speed_kmh = int(cfg.get_value("controls", "top_speed_kmh", 108))
+	steering_mode = int(cfg.get_value("controls", "steering_mode", Steering.BUTTONS))
+	controls_side = int(cfg.get_value("controls", "controls_side", ControlsSide.LEFT))
+	joystick_size = int(cfg.get_value("controls", "joystick_size", JoySize.MEDIUM))
 	font_scale = float(cfg.get_value("accessibility", "font_scale", 1.0))
 	subtitles = bool(cfg.get_value("accessibility", "subtitles", true))

@@ -32,16 +32,22 @@ var _hud_timer: float = 0.0
 var _settings_from_pause: bool = false
 var _joystick_base: Control
 var _joystick_knob: Control
+var _joy_zone: Control
 var _joy_active: bool = false
 var _joy_touch_index: int = -1
-# FIX-15: the touch buttons, re-laid-out per state (driving vs on foot).
+var _joy_home: Vector2 = Vector2(110, 352)
+# FIX-17: the touch buttons, re-laid-out per state (driving vs on foot).
 var _gas_btn: Button
 var _brake_btn: Button
 var _light_btn: Button
 var _act_btn: Button
 var _jump_btn: Button
 var _run_btn: Button
+var _steer_l_btn: Button
+var _steer_r_btn: Button
 var _touch_driving: bool = false
+var _touch_steering: int = -1
+var _touch_side: int = -1
 
 func setup(main_node: AuroraMain) -> void:
 	main_ref = main_node
@@ -427,6 +433,58 @@ func _build_settings() -> void:
 		Settings.save_settings())
 	speed_row.add_child(speed_opt)
 	vb.add_child(speed_row)
+	# FIX-17 touch-control settings: steering method, controls side
+	# (Left = India/UK/Japan, Right = USA/Europe — the layout mirrors,
+	# like LHD vs RHD cars), and joystick size. All persist in
+	# settings.cfg and apply live.
+	var steer_row := HBoxContainer.new()
+	var steer_label := Label.new()
+	steer_label.text = "Steering"
+	steer_label.add_theme_color_override("font_color", Color.WHITE)
+	steer_row.add_child(steer_label)
+	var steer_opt := OptionButton.new()
+	steer_opt.add_item("Buttons ◀ ▶", 0)
+	steer_opt.add_item("Joystick", 1)
+	steer_opt.selected = Settings.steering_mode
+	steer_opt.item_selected.connect(func(idx: int) -> void:
+		Settings.steering_mode = idx
+		Settings.save_settings()
+		_apply_controls_side()
+		_layout_touch())
+	steer_row.add_child(steer_opt)
+	vb.add_child(steer_row)
+	var side_row := HBoxContainer.new()
+	var side_label := Label.new()
+	side_label.text = "Controls side"
+	side_label.add_theme_color_override("font_color", Color.WHITE)
+	side_row.add_child(side_label)
+	var side_opt := OptionButton.new()
+	side_opt.add_item("Left (India / UK / Japan)", 0)
+	side_opt.add_item("Right (USA / Europe)", 1)
+	side_opt.selected = Settings.controls_side
+	side_opt.item_selected.connect(func(idx: int) -> void:
+		Settings.controls_side = idx
+		Settings.save_settings()
+		_apply_controls_side()
+		_layout_touch())
+	side_row.add_child(side_opt)
+	vb.add_child(side_row)
+	var joy_row := HBoxContainer.new()
+	var joy_label := Label.new()
+	joy_label.text = "Joystick size"
+	joy_label.add_theme_color_override("font_color", Color.WHITE)
+	joy_row.add_child(joy_label)
+	var joy_opt := OptionButton.new()
+	joy_opt.add_item("Small", 0)
+	joy_opt.add_item("Medium", 1)
+	joy_opt.add_item("Large", 2)
+	joy_opt.selected = Settings.joystick_size
+	joy_opt.item_selected.connect(func(idx: int) -> void:
+		Settings.joystick_size = idx
+		Settings.save_settings()
+		_apply_joystick_size())
+	joy_row.add_child(joy_opt)
+	vb.add_child(joy_row)
 	_add_slider_row(vb, "Music volume", Settings.music_volume, func(v: float) -> void:
 		Settings.music_volume = v
 		Settings.save_settings()
@@ -500,18 +558,25 @@ func _build_touch() -> void:
 	touch_ui = Control.new()
 	touch_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	touch_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Virtual joystick (left edge, ABOVE the minimap so they never overlap).
+	# FIX-17 move zone: the invisible area where the FLOATING joystick
+	# lives (like PUBG/GTA). Added FIRST so the buttons (added later)
+	# sit on top of it. The base appears where the thumb lands, so
+	# every direction is reachable — the old fixed base only registered
+	# touches that started ON its 160px circle, which is why on a real
+	# phone it felt like it "only goes forward".
+	_joy_zone = Control.new()
+	_joy_zone.size = Vector2(576, 432)
+	_joy_zone.mouse_filter = Control.MOUSE_FILTER_STOP
+	_joy_zone.gui_input.connect(_on_joystick_input)
+	touch_ui.add_child(_joy_zone)
+	# Floating joystick visual: the circle that appears at the thumb.
 	_joystick_base = Control.new()
-	_joystick_base.position = Vector2(30, -400)
-	_joystick_base.size = Vector2(160, 160)
-	_joystick_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_joystick_base.mouse_filter = Control.MOUSE_FILTER_STOP
+	_joystick_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var base_draw := ColorRect.new()
 	# Dark base: reads on pale day ground AND on dark night ground
 	# (a white base vanished against the pale valley floor).
 	# FIX-12: children MUST ignore the mouse, or they swallow every
-	# touch themselves and the base's gui_input never fires — the
-	# joystick was completely dead (knob + base both default to STOP).
+	# touch themselves and the zone's gui_input never fires.
 	base_draw.color = Color(0, 0, 0, 0.35)
 	base_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	base_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -519,8 +584,6 @@ func _build_touch() -> void:
 	_joystick_knob = ColorRect.new()
 	_joystick_knob.color = Color(1, 1, 1, 0.75)
 	_joystick_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_joystick_knob.size = Vector2(64, 64)
-	_joystick_knob.position = Vector2(48, 48)
 	_joystick_base.add_child(_joystick_knob)
 	var move_label := Label.new()
 	move_label.text = "MOVE"
@@ -535,15 +598,28 @@ func _build_touch() -> void:
 	move_label.size = Vector2(160, 20)
 	move_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_joystick_base.add_child(move_label)
-	_joystick_base.gui_input.connect(_on_joystick_input)
-	touch_ui.add_child(_joystick_base)
+	_joy_zone.add_child(_joystick_base)
+	# FIX-17 steer buttons (driving, Buttons mode): hold to steer.
+	# Thumb-zone position: bottom corner of the move side, big targets.
+	_steer_l_btn = _touch_button("◀", Vector2(26, -140), Vector2(90, 80), true)
+	_steer_l_btn.add_theme_font_size_override("font_size", 28)
+	_steer_l_btn.button_down.connect(func() -> void: Game.touch_steer = -1.0)
+	_steer_l_btn.button_up.connect(func() -> void: Game.touch_steer = 0.0)
+	touch_ui.add_child(_steer_l_btn)
+	_steer_r_btn = _touch_button("▶", Vector2(126, -140), Vector2(90, 80), true)
+	_steer_r_btn.add_theme_font_size_override("font_size", 28)
+	_steer_r_btn.button_down.connect(func() -> void: Game.touch_steer = 1.0)
+	_steer_r_btn.button_up.connect(func() -> void: Game.touch_steer = 0.0)
+	touch_ui.add_child(_steer_r_btn)
 	# FIX-15 (Sample C Minimal): two button sets, one per state.
 	# Driving: big gold GAS, REV (back, full speed), LIGHT, E, JUMP.
 	# On foot: big E, JUMP, RUN (sprint). E + JUMP are the same buttons,
-	# repositioned when the state changes (see _layout_touch). The ◀ ▶
-	# steer buttons are gone — the joystick's X axis steers (Sample C
-	# has none). Pause moved to the top-right pill in the HUD.
-	_gas_btn = _touch_button("GAS", Vector2(-130, -140), Vector2(110, 110), Control.PRESET_BOTTOM_RIGHT, GOLD)
+	# repositioned when the state changes (see _layout_touch).
+	# FIX-17: the ◀ ▶ steer buttons are back for driving (default
+	# Steering = Buttons); the joystick replaces them when the user
+	# picks Steering = Joystick in Settings. Pause sits in the
+	# top-right pill in the HUD.
+	_gas_btn = _touch_button("GAS", Vector2(-130, -140), Vector2(110, 110), false, GOLD)
 	_gas_btn.add_theme_font_size_override("font_size", 24)
 	_gas_btn.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
 	_gas_btn.button_up.connect(func() -> void: Game.touch_throttle = 0.0)
@@ -573,18 +649,68 @@ func _build_touch() -> void:
 	_run_btn.button_down.connect(func() -> void: Game.touch_run = true)
 	_run_btn.button_up.connect(func() -> void: Game.touch_run = false)
 	touch_ui.add_child(_run_btn)
+	_apply_controls_side()
 	_layout_touch()
 	touch_ui.visible = false
 	add_child(touch_ui)
 
-func _touch_button(text: String, pos: Vector2, size: Vector2, anchor: int = Control.PRESET_BOTTOM_RIGHT, accent: Color = TEAL) -> Button:
+# FIX-17: every touch button's canonical rect (pos/size + which cluster
+# it belongs to) is recorded here, so _apply_controls_side can re-place
+# all of them when the user flips the controls side in Settings.
+var _touch_rects: Dictionary = {}
+
+func _touch_button(text: String, pos: Vector2, size: Vector2, on_move_side: bool = false, accent: Color = TEAL) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.set_anchors_preset(anchor)
-	b.position = pos
-	b.size = size
+	_touch_rects[b] = [pos, size, on_move_side]
+	_place_touch(b, pos, size, on_move_side)
 	_style_button(b, true, accent)
 	return b
+
+# Places a touch button by its CANONICAL rect: action buttons are
+# defined from BOTTOM_RIGHT, move-cluster buttons from BOTTOM_LEFT.
+# When Controls side = Right the whole layout mirrors (the rect is
+# flipped to the opposite corner), like LHD vs RHD cars.
+func _place_touch(b: Control, pos: Vector2, size: Vector2, on_move_side: bool) -> void:
+	var anchor := Control.PRESET_BOTTOM_RIGHT
+	var p := pos
+	if on_move_side:
+		anchor = Control.PRESET_BOTTOM_LEFT if Settings.controls_side == Settings.ControlsSide.LEFT else Control.PRESET_BOTTOM_RIGHT
+	else:
+		anchor = Control.PRESET_BOTTOM_RIGHT if Settings.controls_side == Settings.ControlsSide.LEFT else Control.PRESET_BOTTOM_LEFT
+	if Settings.controls_side == Settings.ControlsSide.RIGHT:
+		p = Vector2(-pos.x - size.x, pos.y)
+	b.set_anchors_preset(anchor)
+	b.offset_left = p.x
+	b.offset_top = p.y
+	b.offset_right = p.x + size.x
+	b.offset_bottom = p.y + size.y
+
+# FIX-17 joystick metrics by size setting: [base px, radius, knob px].
+func _joy_metrics() -> Array:
+	match Settings.joystick_size:
+		Settings.JoySize.SMALL:
+			return [140.0, 48.0, 56.0]
+		Settings.JoySize.LARGE:
+			return [190.0, 68.0, 76.0]
+		_:
+			return [160.0, 56.0, 64.0]
+
+func _joy_home_centre() -> Vector2:
+	# Home spot of the joystick base inside the zone (zone is 576x432).
+	if Settings.controls_side == Settings.ControlsSide.RIGHT:
+		return Vector2(576.0 - 110.0, 352.0)
+	return Vector2(110.0, 352.0)
+
+func _apply_joystick_size() -> void:
+	var m := _joy_metrics()
+	var base_px: float = m[0]
+	var knob_px: float = m[2]
+	_joystick_base.size = Vector2(base_px, base_px)
+	_joystick_knob.size = Vector2(knob_px, knob_px)
+	_joy_home = _joy_home_centre()
+	_joystick_base.position = _joy_home - Vector2(base_px, base_px) * 0.5
+	_joystick_knob.position = Vector2(base_px - knob_px, base_px - knob_px) * 0.5
 
 # FIX-15: one button set, two layouts. Driving shows the pedals, REV and
 # LIGHT and shrinks E/JUMP; on foot hides them, grows E, and shows RUN.
@@ -595,11 +721,31 @@ func _touch_button(text: String, pos: Vector2, size: Vector2, anchor: int = Cont
 # an ABSOLUTE position (Godot resolves the anchor at set time), so the
 # first _layout_touch put E/JUMP off-screen at negative coords.
 func _set_touch_rect(b: Button, pos: Vector2, size: Vector2) -> void:
-	b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	b.offset_left = pos.x
-	b.offset_top = pos.y
-	b.offset_right = pos.x + size.x
-	b.offset_bottom = pos.y + size.y
+	_touch_rects[b] = [pos, size, false]
+	_place_touch(b, pos, size, false)
+
+# FIX-17: mirrors the whole touch layout for the chosen controls side
+# and (re)applies the joystick size. Called at build, from the Settings
+# rows, and from _process as a safety net if a setting changed.
+func _apply_controls_side() -> void:
+	if Settings.controls_side == Settings.ControlsSide.RIGHT:
+		_joy_zone.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		_joy_zone.offset_left = -576
+		_joy_zone.offset_top = -432
+		_joy_zone.offset_right = 0
+		_joy_zone.offset_bottom = 0
+	else:
+		_joy_zone.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_joy_zone.offset_left = 0
+		_joy_zone.offset_top = -432
+		_joy_zone.offset_right = 576
+		_joy_zone.offset_bottom = 0
+	for b in _touch_rects.keys():
+		var r: Array = _touch_rects[b]
+		_place_touch(b, r[0], r[1], r[2])
+	_apply_joystick_size()
+	_touch_side = Settings.controls_side
+	_touch_steering = Settings.steering_mode
 
 func _layout_touch() -> void:
 	var d := Game.driving
@@ -607,6 +753,12 @@ func _layout_touch() -> void:
 	_brake_btn.visible = d
 	_light_btn.visible = d
 	_run_btn.visible = not d
+	# FIX-17: driving shows the steer buttons OR the joystick, never
+	# both; on foot the joystick is always the move control.
+	var joy_mode := Settings.steering_mode == Settings.Steering.JOYSTICK
+	_steer_l_btn.visible = d and not joy_mode
+	_steer_r_btn.visible = d and not joy_mode
+	_joy_zone.visible = not d or joy_mode
 	if d:
 		_set_touch_rect(_act_btn, Vector2(-90, -220), Vector2(70, 60))
 		_act_btn.add_theme_font_size_override("font_size", 18)
@@ -617,10 +769,25 @@ func _layout_touch() -> void:
 		_set_touch_rect(_jump_btn, Vector2(-225, -230), Vector2(70, 70))
 	_touch_driving = d
 
+# FIX-17: the input now comes from the move ZONE, not the base. On
+# press the base jumps to where the thumb landed (floating joystick),
+# so a touch anywhere in the zone starts a drag in any direction.
 func _on_joystick_input(event: InputEvent) -> void:
+	var m := _joy_metrics()
+	var base_px: float = m[0]
+	var radius: float = m[1]
+	var knob_px: float = m[2]
+	var knob_home := Vector2(base_px - knob_px, base_px - knob_px) * 0.5
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
+			# Base appears at the thumb, clamped so the whole circle
+			# stays inside the zone (and therefore on screen).
+			var local: Vector2 = _joy_zone.get_global_transform_with_canvas().affine_inverse() * st.position
+			var centre := Vector2(
+				clampf(local.x, base_px * 0.5, 576.0 - base_px * 0.5),
+				clampf(local.y, base_px * 0.5, 432.0 - base_px * 0.5))
+			_joystick_base.position = centre - Vector2(base_px, base_px) * 0.5
 			_joy_active = true
 			_joy_touch_index = st.index
 		elif st.index == _joy_touch_index:
@@ -628,7 +795,8 @@ func _on_joystick_input(event: InputEvent) -> void:
 			_joy_touch_index = -1
 			Game.touch_move = Vector2.ZERO
 			Game.touch_steer = 0.0
-			_joystick_knob.position = Vector2(48, 48)
+			_joystick_knob.position = knob_home
+			_apply_joystick_size()
 	elif event is InputEventScreenDrag and _joy_active:
 		var sd := event as InputEventScreenDrag
 		if sd.index != _joy_touch_index:
@@ -636,25 +804,34 @@ func _on_joystick_input(event: InputEvent) -> void:
 		# FIX-12: use the drag event's own position. get_local_mouse_position()
 		# follows the mouse, which a touch-only phone never moves, so the
 		# knob math was reading a stale (0,0) on real devices.
-		var local: Vector2 = _joystick_base.get_global_transform_with_canvas().affine_inverse() * sd.position - Vector2(80, 80)
-		var clamped := local.limit_length(56.0)
-		_joystick_knob.position = Vector2(48, 48) + clamped
-		var v := clamped / 56.0
+		var local: Vector2 = _joy_zone.get_global_transform_with_canvas().affine_inverse() * sd.position
+		var centre: Vector2 = _joystick_base.position + Vector2(base_px, base_px) * 0.5
+		var clamped := (local - centre).limit_length(radius)
+		_joystick_knob.position = knob_home + clamped
+		var v := clamped / radius
 		Game.touch_move = Vector2(v.x, v.y)
 		Game.touch_steer = v.x
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				var local: Vector2 = _joy_zone.get_global_transform_with_canvas().affine_inverse() * mb.position
+				var centre := Vector2(
+					clampf(local.x, base_px * 0.5, 576.0 - base_px * 0.5),
+					clampf(local.y, base_px * 0.5, 432.0 - base_px * 0.5))
+				_joystick_base.position = centre - Vector2(base_px, base_px) * 0.5
 			_joy_active = mb.pressed
 			if not mb.pressed:
 				Game.touch_move = Vector2.ZERO
 				Game.touch_steer = 0.0
-				_joystick_knob.position = Vector2(48, 48)
+				_joystick_knob.position = knob_home
+				_apply_joystick_size()
 	elif event is InputEventMouseMotion and _joy_active:
-		var local2: Vector2 = _joystick_base.get_local_mouse_position() - Vector2(80, 80)
-		var clamped2 := local2.limit_length(56.0)
-		_joystick_knob.position = Vector2(48, 48) + clamped2
-		var v2 := clamped2 / 56.0
+		var local2: Vector2 = _joy_zone.get_local_mouse_position()
+		var centre2: Vector2 = _joystick_base.position + Vector2(base_px, base_px) * 0.5
+		var clamped2 := (local2 - centre2).limit_length(radius)
+		_joystick_knob.position = knob_home + clamped2
+		var v2 := clamped2 / radius
 		Game.touch_move = Vector2(v2.x, v2.y)
 		Game.touch_steer = v2.x
 
@@ -667,7 +844,13 @@ func _process(delta: float) -> void:
 	# flips, and gate the E button on proximity — it only appears on
 	# foot when the character is near the vehicle (enter radius 8 m),
 	# and while driving it is the exit button.
+	# FIX-17: also re-apply if the steering mode or controls side
+	# changed (Settings rows already call this live; this is the
+	# safety net for any other path).
 	if Game.driving != _touch_driving:
+		_layout_touch()
+	if Settings.steering_mode != _touch_steering or Settings.controls_side != _touch_side:
+		_apply_controls_side()
 		_layout_touch()
 	var near_vehicle: bool = main_ref.player.global_position.distance_to(main_ref.vehicle.global_position) < 8.0
 	_act_btn.visible = Game.driving or near_vehicle

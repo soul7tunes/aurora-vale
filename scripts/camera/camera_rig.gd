@@ -54,14 +54,23 @@ func _process(delta: float) -> void:
 	# the direction the vehicle is actually travelling, so a turn swings
 	# the camera behind the truck like a normal driving game. Gentle
 	# (1.2/s) so it never fights the player; any manual look (mouse or
-	# right-half drag) pauses it for 1.5 s. On foot the camera stays
-	# fully manual, as in a normal third-person game.
+	# right-half drag) pauses it for 1.5 s.
+	# FIX-17: the same follow applies ON FOOT (slower, 0.8/s) — push
+	# the joystick any way and the camera swings behind the character,
+	# the "rotate" feel of GTA/PUBG. It only runs while the character
+	# is actually moving, so standing still never moves the view.
 	_time_since_look += delta
-	if driving and target is VehicleBody3D and _time_since_look > 1.5:
-		var v := (target as VehicleBody3D).linear_velocity
-		if v.length() > 2.0:
-			var target_yaw := atan2(-v.x, -v.z)
-			yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-1.2 * delta))
+	if _time_since_look > 1.5:
+		if driving and target is VehicleBody3D:
+			var v := (target as VehicleBody3D).linear_velocity
+			if v.length() > 2.0:
+				var target_yaw := atan2(-v.x, -v.z)
+				yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-1.2 * delta))
+		elif not driving and target is CharacterBody3D:
+			var pv := (target as CharacterBody3D).velocity
+			if pv.length() > 1.0:
+				var ptarget_yaw := atan2(-pv.x, -pv.z)
+				yaw = lerp_angle(yaw, ptarget_yaw, 1.0 - exp(-0.8 * delta))
 	# Follow position with damping; look direction from yaw/pitch.
 	var focus: Vector3 = target.global_position + Vector3(0, desired_height, 0)
 	global_position = global_position.lerp(focus, k)
