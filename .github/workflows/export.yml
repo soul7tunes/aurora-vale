@@ -213,19 +213,6 @@ jobs:
           test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/android_debug.apk || { echo "Android export template missing"; exit 1; }
 
       - name: Export Android APK (debug)
-        env:
-          # FIX-18c: pass the fixed debug keystore as ABSOLUTE paths via
-          # Godot's documented env-var overrides. The preset's
-          # res://keystore/debug.keystore did NOT take effect in CI
-          # (fix-18 APK was signed with a fresh random key 5231e3c7,
-          # not the keystore's 8e22de85), so Gradle fell back to the
-          # runner's auto-generated ~/.android/debug.keystore. The env
-          # vars override the preset (get_or_env) and bypass res://
-          # resolution entirely. This is a DEBUG keystore (password
-          # "android", the standard debug password) — not a secret.
-          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/keystore/debug.keystore
-          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
-          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p export/android
           test -f keystore/debug.keystore || { echo "fixed debug keystore missing from checkout"; exit 1; }
@@ -233,6 +220,25 @@ jobs:
           test -d android/build || { echo "Android build template not installed"; exit 1; }
           ls -lh export/android/
           file export/android/AURORA_VALE-debug.apk
+
+      - name: Sign APK with fixed debug keystore
+        run: |
+          # FIX-18d: Godot/Gradle does not reliably use the preset keystore
+          # for Gradle builds — fix-18b (preset res:// path) and fix-18c
+          # (GODOT_ANDROID_KEYSTORE_DEBUG_* env vars, absolute path) both
+          # produced APKs signed with fresh random keys (5231e3c7, faebed32)
+          # instead of the keystore's 8e22de85. So the export preset now
+          # has package/signed=false (Gradle leaves the APK unsigned) and
+          # we sign here with apksigner using the committed fixed debug
+          # keystore. The verify step below fails the job if the cert does
+          # not match the keystore, so a wrongly-signed APK never ships.
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner"
+          test -x "$APKSIGNER" || { echo "apksigner not found"; exit 1; }
+          "$APKSIGNER" sign --ks keystore/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --v1-signing-enabled true --v2-signing-enabled true export/android/AURORA_VALE-debug.apk
+          "$APKSIGNER" verify --print-certs export/android/AURORA_VALE-debug.apk | tee verify.log
+          grep -q "8e22de854362ea1f8f0789975801a3a6adec3468c803587d670192956871e107" verify.log || { echo "CERT MISMATCH: APK not signed with the fixed keystore"; exit 1; }
+          echo "CERT MATCHES fixed keystore (8e22de85...)"
+          ls -lh export/android/
 
       - name: Upload Android build
         uses: actions/upload-artifact@v4
