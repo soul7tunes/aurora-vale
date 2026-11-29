@@ -17,7 +17,7 @@ var shards: Array[Node3D] = []
 var lamps: Array[OmniLight3D] = []
 var parcel_pos := Vector3(-58.0, 0.0, -14.0)
 var dock_pos := Vector3(-40.0, 0.0, 150.0)
-var player_spawn := Vector3(-58.0, 0.0, -28.0)
+var player_spawn := Vector3(-54.0, 0.0, -28.0)
 var vehicle_spawn := Vector3(-52.0, 0.0, -28.0)
 
 func build() -> Dictionary:

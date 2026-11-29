@@ -531,10 +531,10 @@ func _process(delta: float) -> void:
 		_speed_label.visible = false
 	if Game.driving:
 		_prompt_label.text = "E — Exit vehicle"
-	elif main_ref.player.global_position.distance_to(main_ref.vehicle.global_position) < 4.5:
+	elif main_ref.player.global_position.distance_to(main_ref.vehicle.global_position) < 8.0:
 		_prompt_label.text = "E — Enter the Mule"
 	else:
-		_prompt_label.text = ""
+		_prompt_label.text = "Walk to the Mule — then press E to drive"
 	_minimap.queue_redraw()
 
 func _compass_text() -> String:

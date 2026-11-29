@@ -73,13 +73,13 @@ static func height_at(x: float, z: float) -> float:
 	return h
 
 static func ground_color(x: float, z: float, h: float, slope: float) -> Color:
-	var grass := Color(0.32, 0.55, 0.25)
-	var grass_dry := Color(0.55, 0.58, 0.28)
-	var dirt := Color(0.45, 0.33, 0.20)
+	var grass := Color(0.20, 0.46, 0.16)
+	var grass_dry := Color(0.42, 0.48, 0.20)
+	var dirt := Color(0.38, 0.27, 0.16)
 	var rock := Color(0.45, 0.44, 0.42)
 	var sand := Color(0.78, 0.70, 0.50)
 	var n: float = 0.5 + 0.5 * sin(x * 0.35 + z * 0.21) * sin(z * 0.31 - x * 0.13)
-	var c: Color = grass.lerp(grass_dry, n * 0.7)
+	var c: Color = grass.lerp(grass_dry, n * 0.5)
 	var rd: float = road_distance(x, z)
 	if rd < 7.0:
 		c = c.lerp(dirt, 1.0 - _smooth(3.5, 7.0, rd))

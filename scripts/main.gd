@@ -305,7 +305,7 @@ func _handle_enter_exit() -> void:
 				rig.driving = false
 				AudioManager.stop_engine()
 		else:
-			if player.global_position.distance_to(vehicle.global_position) < 4.5:
+			if player.global_position.distance_to(vehicle.global_position) < 8.0:
 				Game.driving = true
 				player.visible = false
 				rig.target = vehicle
@@ -464,6 +464,8 @@ func _update_lighting(_delta: float) -> void:
 			_env.fog_density = 0.02
 		_:
 			_env.fog_density = 0.002
+	# Fog colour follows day/night so nights are never beige.
+	_env.fog_light_color = Color(0.85, 0.75, 0.65).lerp(Color(0.10, 0.12, 0.18), 1.0 - day_factor)
 	# Sky colours.
 	var day_top := Color(0.35, 0.60, 0.90)
 	var day_hor := Color(0.95, 0.80, 0.60)
