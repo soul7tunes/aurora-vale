@@ -4,6 +4,11 @@ export/
 assets-staging/
 *.keystore
 *.jks
+# FIX-18: the fixed DEBUG keystore is intentionally committed so every
+# CI build signs with the same key (updates install over the old APK).
+# Any other keystore — especially a future Play Store RELEASE keystore —
+# stays ignored and must never be committed.
+!keystore/debug.keystore
 local/
 addons/terrain_3d/
 assets/logo/
