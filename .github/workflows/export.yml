@@ -28,7 +28,7 @@ jobs:
 
       - name: Download Godot 4.4.1 (Linux headless)
         run: |
-          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
           unzip -q godot.zip
           chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
           sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
@@ -36,9 +36,11 @@ jobs:
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
-          curl -sL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          curl -fsSL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          test "$(stat -c%s terrain3d.zip)" = "42312488" || { echo "Terrain3D zip size mismatch"; exit 1; }
           unzip -q -o terrain3d.zip
           ls addons/terrain_3d/plugin.cfg
+          rm -rf demo
 
       - name: Import project (headless)
         run: godot --headless --path . --import --quit 2>&1 | tee import.log; test ${PIPESTATUS[0]} -eq 0
@@ -48,7 +50,12 @@ jobs:
 
       - name: Check for errors in logs
         run: |
-          if grep -iE "ERROR|SCRIPT ERROR" import.log smoke.log | grep -v "Godot Engine" ; then echo "ERRORS FOUND — see logs"; exit 1; fi
+          # Known headless artifact, excluded: the dummy renderer logs
+          # 'ERROR: Parameter "t" is null' at texture_2d_get when importing
+          # textured scenes with no GPU. It is not a project error.
+          # (Terrain3D demo assets, the source of these lines, are deleted
+          #  in CI before import; this exclusion is defense in depth.)
+          if grep -iE "ERROR|SCRIPT ERROR" import.log smoke.log | grep -v "Godot Engine" | grep -v 'Parameter "t" is null' | grep -v "texture_2d_get" ; then echo "ERRORS FOUND - see logs"; exit 1; fi
           echo "No errors in headless logs."
 
   export-windows:
@@ -61,21 +68,24 @@ jobs:
 
       - name: Download Godot 4.4.1 + export templates
         run: |
-          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
           unzip -q godot.zip
           chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
           sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          curl -sL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
+          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
+          test -s templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
           ls -lh templates.tpz
           godot --headless --export-templates-install templates.tpz
           ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
-          curl -sL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          curl -fsSL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          test "$(stat -c%s terrain3d.zip)" = "42312488" || { echo "Terrain3D zip size mismatch"; exit 1; }
           unzip -q -o terrain3d.zip
           ls addons/terrain_3d/plugin.cfg
+          rm -rf demo
 
       - name: Import project (headless)
         run: godot --headless --path . --import --quit
@@ -117,12 +127,13 @@ jobs:
 
       - name: Download Godot 4.4.1 + export templates
         run: |
-          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
           unzip -q godot.zip
           chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
           sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          curl -sL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
+          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
+          test -s templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
           ls -lh templates.tpz
           godot --headless --export-templates-install templates.tpz
           ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
@@ -140,9 +151,11 @@ jobs:
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
-          curl -sL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          curl -fsSL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          test "$(stat -c%s terrain3d.zip)" = "42312488" || { echo "Terrain3D zip size mismatch"; exit 1; }
           unzip -q -o terrain3d.zip
           ls addons/terrain_3d/plugin.cfg
+          rm -rf demo
 
       - name: Import project (headless)
         run: godot --headless --path . --import --quit
