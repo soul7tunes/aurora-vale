@@ -267,7 +267,10 @@ jobs:
           unzip -q -o ~/godot-cache/templates.tpz -d /tmp/tpz
           if [ -d /tmp/tpz/templates ]; then cp -r /tmp/tpz/templates/. ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/; else cp -r /tmp/tpz/. ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/; fi
           ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
-          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/web_nocache_release.wasm || { echo "Web export template missing"; exit 1; }
+          # Web templates ship as zips (not standalone .wasm files):
+          # thread_support=false uses web_nothreads_release.zip.
+          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/web_nothreads_release.zip || { echo "Web export template missing"; exit 1; }
+          test -f ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/web_release.zip || { echo "Web export template missing"; exit 1; }
 
       - name: Export Web
         run: |

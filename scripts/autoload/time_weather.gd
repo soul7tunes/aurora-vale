@@ -7,9 +7,9 @@ extends Node
 signal time_changed(hour: float)
 signal weather_changed(weather: String)
 
-const DAY_LENGTH_SEC := 240.0  # one full in-game day per 4 real minutes
+const DAY_LENGTH_SEC := 720.0  # one full in-game day per 12 real minutes
 
-var time_of_day: float = 17.5  # hours, 0-24
+var time_of_day: float = 10.0  # hours, 0-24 — start in bright morning
 var weather: String = "clear"  # clear | overcast | rain | fog
 var weather_timer: float = 0.0
 

@@ -423,21 +423,31 @@ func _build_touch() -> void:
 	touch_ui = Control.new()
 	touch_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	touch_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Virtual joystick (bottom-left).
+	# Virtual joystick (left edge, ABOVE the minimap so they never overlap).
 	_joystick_base = Control.new()
-	_joystick_base.position = Vector2(30, -220)
+	_joystick_base.position = Vector2(30, -400)
 	_joystick_base.size = Vector2(160, 160)
 	_joystick_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_joystick_base.mouse_filter = Control.MOUSE_FILTER_STOP
 	var base_draw := ColorRect.new()
-	base_draw.color = Color(1, 1, 1, 0.12)
+	base_draw.color = Color(1, 1, 1, 0.30)
 	base_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_joystick_base.add_child(base_draw)
 	_joystick_knob = ColorRect.new()
-	_joystick_knob.color = Color(1, 1, 1, 0.45)
+	_joystick_knob.color = Color(1, 1, 1, 0.75)
 	_joystick_knob.size = Vector2(64, 64)
 	_joystick_knob.position = Vector2(48, 48)
 	_joystick_base.add_child(_joystick_knob)
+	var move_label := Label.new()
+	move_label.text = "MOVE"
+	move_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	move_label.add_theme_font_size_override("font_size", 14)
+	move_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	move_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	move_label.position = Vector2(0, -24)
+	move_label.size = Vector2(160, 20)
+	move_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_joystick_base.add_child(move_label)
 	_joystick_base.gui_input.connect(_on_joystick_input)
 	touch_ui.add_child(_joystick_base)
 	# Pedals + actions (bottom-right).

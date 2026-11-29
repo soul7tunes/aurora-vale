@@ -187,7 +187,7 @@ func continue_game() -> void:
 	Game.coins = int(data.get("coins", 200))
 	Game.playtime_sec = float(data.get("playtime_sec", 0.0))
 	Game.shards_collected = int(data.get("shards_collected", 0))
-	TimeWeather.time_of_day = float(data.get("time_of_day", 17.5))
+	TimeWeather.time_of_day = float(data.get("time_of_day", 10.0))
 	player.position = data.get("player_pos", world.player_spawn)
 	player.velocity = Vector3.ZERO
 	player.visible = true
@@ -447,10 +447,10 @@ func _update_lighting(_delta: float) -> void:
 	var night := TimeWeather.is_night()
 	if night:
 		sun.light_color = Color(0.55, 0.65, 0.95)
-		sun.light_energy = 0.18
+		sun.light_energy = 0.5
 	else:
-		sun.light_color = Color(1.0, 0.72 + 0.2 * (1.0 - golden), 0.45 + 0.35 * (1.0 - golden))
-		sun.light_energy = lerpf(1.15, 0.85, golden)
+		sun.light_color = Color(1.0, 0.88 + 0.08 * (1.0 - golden), 0.70 + 0.20 * (1.0 - golden))
+		sun.light_energy = lerpf(1.0, 0.8, golden)
 	# Weather dimming.
 	match TimeWeather.weather:
 		"overcast":
@@ -478,7 +478,7 @@ func _update_lighting(_delta: float) -> void:
 	_sky_mat.sky_top_color = top
 	_sky_mat.sky_horizon_color = hor
 	_sky_mat.ground_horizon_color = hor * 0.8
-	_env.ambient_light_energy = lerpf(0.55, 0.12, 1.0 - day_factor)
+	_env.ambient_light_energy = lerpf(0.48, 0.38, 1.0 - day_factor)
 	# Lamps + windows at night (never black).
 	var lamp_e := 0.0
 	if night or _lights_restored:
