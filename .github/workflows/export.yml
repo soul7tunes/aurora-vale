@@ -61,7 +61,9 @@ jobs:
           # (music OGG + synthesized pad) are released by the engine at
           # exit; the check runs before that completes. It is not a project
           # error and the game runs clean. Proper stream cleanup is an M3 item.
-          if grep -iE "ERROR|SCRIPT ERROR" import.log smoke.log | grep -v "Godot Engine" | grep -v 'Parameter "t" is null' | grep -v "texture_2d_get" | grep -v "resources still in use at exit" ; then echo "ERRORS FOUND - see logs"; exit 1; fi
+          # Narrowed in fix-14 (ChatGPT review): match ONLY the known count
+          # (2), so a different leak (e.g. 5 resources) still fails the check.
+          if grep -iE "ERROR|SCRIPT ERROR" import.log smoke.log | grep -v "Godot Engine" | grep -v 'Parameter "t" is null' | grep -v "texture_2d_get" | grep -v "2 resources still in use at exit" ; then echo "ERRORS FOUND - see logs"; exit 1; fi
           echo "No errors in headless logs."
 
   export-windows:
