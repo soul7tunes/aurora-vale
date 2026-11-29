@@ -20,6 +20,7 @@ var pause_menu: Control
 var settings_screen: Control
 var touch_ui: Control
 var _continue_btn: Button
+var _new_btn: Button
 var _objective_label: Label
 var _compass_label: Label
 var _clock_label: Label
@@ -112,10 +113,12 @@ func _build_menu() -> void:
 	bg.color = Color(0.05, 0.06, 0.10, 0.45)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	menu.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	menu.add_child(center)
 	var vb := VBoxContainer.new()
-	vb.set_anchors_preset(Control.PRESET_CENTER)
 	vb.add_theme_constant_override("separation", 10)
-	menu.add_child(vb)
+	center.add_child(vb)
 	var title := _title_label("AURORA VALE", 64)
 	vb.add_child(title)
 	var sub := _title_label("The valley went dark. You drive the light back.", 18)
@@ -127,9 +130,9 @@ func _build_menu() -> void:
 	_continue_btn = _make_button("Continue")
 	_continue_btn.pressed.connect(func() -> void: main_ref.continue_game())
 	vb.add_child(_continue_btn)
-	var new_btn := _make_button("New Game")
-	new_btn.pressed.connect(func() -> void: main_ref.start_new_game())
-	vb.add_child(new_btn)
+	_new_btn = _make_button("New Game")
+	_new_btn.pressed.connect(func() -> void: main_ref.start_new_game())
+	vb.add_child(_new_btn)
 	var settings_btn := _make_button("Settings", false)
 	settings_btn.pressed.connect(func() -> void: _show_settings(false))
 	vb.add_child(settings_btn)
@@ -279,6 +282,11 @@ func _on_state_changed(new_state: int) -> void:
 	touch_ui.visible = new_state == Game.State.PLAYING and (Game.show_touch or _touch_forced())
 	if new_state == Game.State.MENU:
 		_update_menu_buttons()
+		# Keyboard users need a focused button: arrows move, Enter/Space activate.
+		if _continue_btn.disabled:
+			_new_btn.grab_focus()
+		else:
+			_continue_btn.grab_focus()
 
 func _touch_forced() -> bool:
 	return false
@@ -293,9 +301,11 @@ func _build_pause() -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pause_menu.add_child(bg)
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.add_theme_stylebox_override("panel", _panel_style())
-	pause_menu.add_child(panel)
+	var pcenter := CenterContainer.new()
+	pcenter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_menu.add_child(pcenter)
+	pcenter.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	panel.add_child(vb)
@@ -331,9 +341,11 @@ func _build_settings() -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	settings_screen.add_child(bg)
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.add_theme_stylebox_override("panel", _panel_style())
-	settings_screen.add_child(panel)
+	var scenter := CenterContainer.new()
+	scenter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	settings_screen.add_child(scenter)
+	scenter.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	panel.add_child(vb)
