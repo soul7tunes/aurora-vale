@@ -22,7 +22,6 @@ var touch_ui: Control
 var _continue_btn: Button
 var _new_btn: Button
 var _objective_label: Label
-var _compass_label: Label
 var _clock_label: Label
 var _coins_label: Label
 var _speed_label: Label
@@ -35,6 +34,15 @@ var _joystick_base: Control
 var _joystick_knob: Control
 var _joy_active: bool = false
 var _joy_touch_index: int = -1
+# FIX-15: the touch buttons, re-laid-out per state (driving vs on foot).
+var _gas_btn: Button
+var _brake_btn: Button
+var _rev_btn: Button
+var _light_btn: Button
+var _act_btn: Button
+var _jump_btn: Button
+var _run_btn: Button
+var _touch_driving: bool = false
 
 func setup(main_node: AuroraMain) -> void:
 	main_ref = main_node
@@ -48,9 +56,9 @@ func setup(main_node: AuroraMain) -> void:
 	Game.state_changed.connect(_on_state_changed)
 	_update_menu_buttons()
 
-func _style_button(b: Button, primary: bool = true) -> void:
+func _style_button(b: Button, primary: bool = true, accent: Color = TEAL) -> void:
 	var normal := StyleBoxFlat.new()
-	normal.bg_color = TEAL if primary else PAPER
+	normal.bg_color = accent if primary else PAPER
 	normal.corner_radius_top_left = 12
 	normal.corner_radius_top_right = 12
 	normal.corner_radius_bottom_left = 12
@@ -63,9 +71,9 @@ func _style_button(b: Button, primary: bool = true) -> void:
 		normal.border_color = Color(0.39, 0.45, 0.55)
 		normal.set_border_width_all(1)
 	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = (TEAL if primary else PAPER).lightened(0.12)
+	hover.bg_color = (accent if primary else PAPER).lightened(0.12)
 	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = (TEAL if primary else PAPER).darkened(0.12)
+	pressed.bg_color = (accent if primary else PAPER).darkened(0.12)
 	b.add_theme_stylebox_override("normal", normal)
 	b.add_theme_stylebox_override("hover", hover)
 	b.add_theme_stylebox_override("pressed", pressed)
@@ -94,6 +102,20 @@ func _panel_style() -> StyleBoxFlat:
 	s.content_margin_right = 24
 	s.content_margin_top = 20
 	s.content_margin_bottom = 20
+	return s
+
+# FIX-15: slim pill style for the top-row HUD pills (objective, top-right).
+func _pill_style() -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = NIGHT_PANEL
+	s.corner_radius_top_left = 12
+	s.corner_radius_top_right = 12
+	s.corner_radius_bottom_left = 12
+	s.corner_radius_bottom_right = 12
+	s.content_margin_left = 16
+	s.content_margin_right = 16
+	s.content_margin_top = 8
+	s.content_margin_bottom = 8
 	return s
 
 func _title_label(text: String, size: int) -> Label:
@@ -165,59 +187,73 @@ func _build_hud() -> void:
 	hud = Control.new()
 	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Objective (top-left).
+	# FIX-15 (Sample C Minimal): one clean top row — circular minimap
+	# top-left, objective pill top-centre, coins+clock+pause one pill
+	# top-right. The compass strip is gone (the minimap + objective
+	# diamond already show direction; the strip made it feel scattered).
+	# Objective pill (top-centre, fixed width so it stays centred).
 	var obj_panel := PanelContainer.new()
-	obj_panel.position = Vector2(16, 14)
-	obj_panel.add_theme_stylebox_override("panel", _panel_style())
+	obj_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	obj_panel.position = Vector2(-300, 14)
+	obj_panel.size = Vector2(600, 40)
+	obj_panel.add_theme_stylebox_override("panel", _pill_style())
 	_objective_label = Label.new()
+	_objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_objective_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_objective_label.add_theme_font_size_override("font_size", 16)
 	_objective_label.add_theme_color_override("font_color", Color.WHITE)
 	_objective_label.text = "Welcome to Aurora Vale"
 	obj_panel.add_child(_objective_label)
 	hud.add_child(obj_panel)
-	# Compass strip (top-centre).
-	_compass_label = Label.new()
-	_compass_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_compass_label.position = Vector2(-260, 14)
-	_compass_label.size = Vector2(520, 28)
-	_compass_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_compass_label.add_theme_font_size_override("font_size", 16)
-	_compass_label.add_theme_color_override("font_color", Color.WHITE)
-	_compass_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	_compass_label.add_theme_constant_override("shadow_offset_x", 1)
-	_compass_label.add_theme_constant_override("shadow_offset_y", 1)
-	hud.add_child(_compass_label)
-	# Clock + coins (top-right).
+	# Coins + clock + pause, one pill (top-right).
 	var info := HBoxContainer.new()
 	info.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	info.position = Vector2(-330, 14)
-	info.add_theme_constant_override("separation", 8)
-	_clock_label = _chip_label("☀ 17:30")
-	info.add_child(_clock_label)
+	info.position = Vector2(-260, 14)
+	info.add_theme_constant_override("separation", 6)
 	_coins_label = _chip_label("◆ 200")
 	info.add_child(_coins_label)
+	_clock_label = _chip_label("☀ 17:30")
+	info.add_child(_clock_label)
+	var pause_b := Button.new()
+	pause_b.text = "II"
+	pause_b.custom_minimum_size = Vector2(40, 32)
+	var pb := StyleBoxFlat.new()
+	pb.bg_color = NIGHT_PANEL
+	pb.corner_radius_top_left = 10
+	pb.corner_radius_top_right = 10
+	pb.corner_radius_bottom_left = 10
+	pb.corner_radius_bottom_right = 10
+	pause_b.add_theme_stylebox_override("normal", pb)
+	pause_b.add_theme_stylebox_override("hover", pb)
+	pause_b.add_theme_stylebox_override("pressed", pb)
+	pause_b.add_theme_color_override("font_color", Color.WHITE)
+	pause_b.add_theme_font_size_override("font_size", 16)
+	pause_b.pressed.connect(func() -> void:
+		if Game.state == Game.State.PLAYING:
+			main_ref.pause_game())
+	info.add_child(pause_b)
 	hud.add_child(info)
-	# Toasts (below compass).
+	# Toasts (below the objective pill).
 	_toast_box = VBoxContainer.new()
 	_toast_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_toast_box.position = Vector2(-300, 52)
+	_toast_box.position = Vector2(-300, 66)
 	_toast_box.size = Vector2(600, 120)
 	_toast_box.add_theme_constant_override("separation", 6)
 	hud.add_child(_toast_box)
-	# Minimap (bottom-left).
+	# Minimap (top-left; circular — see minimap.gd).
 	_minimap = MinimapScript.new()
 	_minimap.main_ref = main_ref
-	_minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_minimap.position = Vector2(16, -166)
+	_minimap.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_minimap.position = Vector2(16, 14)
 	_minimap.size = Vector2(150, 150)
 	hud.add_child(_minimap)
-	# Speedometer (bottom-right).
+	# Speedometer (bottom-right, above the pedal cluster; driving only).
 	_speed_label = Label.new()
 	_speed_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_speed_label.position = Vector2(-220, -96)
-	_speed_label.size = Vector2(200, 64)
+	_speed_label.position = Vector2(-260, -296)
+	_speed_label.size = Vector2(240, 48)
 	_speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_speed_label.add_theme_font_size_override("font_size", 36)
+	_speed_label.add_theme_font_size_override("font_size", 32)
 	_speed_label.add_theme_color_override("font_color", Color.WHITE)
 	_speed_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	_speed_label.add_theme_constant_override("shadow_offset_x", 2)
@@ -502,56 +538,89 @@ func _build_touch() -> void:
 	_joystick_base.add_child(move_label)
 	_joystick_base.gui_input.connect(_on_joystick_input)
 	touch_ui.add_child(_joystick_base)
-	# Pedals + actions (bottom-right).
-	var gas := _touch_button("GAS", Vector2(-190, -230), Vector2(90, 90))
-	gas.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
-	gas.button_up.connect(func() -> void: Game.touch_throttle = 0.0)
-	touch_ui.add_child(gas)
-	var brake_b := _touch_button("BRAKE", Vector2(-290, -210), Vector2(80, 70))
-	brake_b.button_down.connect(func() -> void: Game.touch_brake = 1.0)
-	brake_b.button_up.connect(func() -> void: Game.touch_brake = 0.0)
-	touch_ui.add_child(brake_b)
-	var jump_b := _touch_button("JUMP", Vector2(-190, -330), Vector2(80, 60))
-	jump_b.pressed.connect(func() -> void: Game.touch_jump = true)
-	touch_ui.add_child(jump_b)
-	var act_b := _touch_button("E", Vector2(-290, -300), Vector2(70, 60))
-	act_b.pressed.connect(func() -> void: Game.touch_interact = true)
-	touch_ui.add_child(act_b)
-	# Steering buttons (bottom-centre): hold to steer left / right while
-	# driving. The joystick's X axis steers too; these make it obvious.
-	var steer_l := _touch_button("◀", Vector2(-85, -140), Vector2(70, 70), Control.PRESET_CENTER_BOTTOM)
-	steer_l.button_down.connect(func() -> void: Game.touch_steer = -1.0)
-	steer_l.button_up.connect(func() -> void: Game.touch_steer = 0.0)
-	touch_ui.add_child(steer_l)
-	var steer_r := _touch_button("▶", Vector2(15, -140), Vector2(70, 70), Control.PRESET_CENTER_BOTTOM)
-	steer_r.button_down.connect(func() -> void: Game.touch_steer = 1.0)
-	steer_r.button_up.connect(func() -> void: Game.touch_steer = 0.0)
-	touch_ui.add_child(steer_r)
-	# Reverse (bottom-right, next to BRAKE): hold to back up. Reverse
-	# speed is auto-limited to ~20 km/h by the vehicle.
-	var rev_b := _touch_button("REV", Vector2(-380, -210), Vector2(80, 70))
-	rev_b.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
-	rev_b.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
-	touch_ui.add_child(rev_b)
-	# FIX-12: the pause button was anchored BOTTOM_RIGHT with a positive
-	# y offset, so it sat BELOW the bottom edge — invisible and untappable
-	# on every phone. It now sits top-right, just under the clock/coins.
-	var pause_b := _touch_button("II", Vector2(-70, 58), Vector2(56, 44), Control.PRESET_TOP_RIGHT)
-	pause_b.pressed.connect(func() -> void:
-		if Game.state == Game.State.PLAYING:
-			main_ref.pause_game())
-	touch_ui.add_child(pause_b)
+	# FIX-15 (Sample C Minimal): two button sets, one per state.
+	# Driving: big gold GAS, red BRAKE, REV (back), LIGHT, E, JUMP.
+	# On foot: big E, JUMP, RUN (sprint). E + JUMP are the same buttons,
+	# repositioned when the state changes (see _layout_touch). The ◀ ▶
+	# steer buttons are gone — the joystick's X axis steers (Sample C
+	# has none). Pause moved to the top-right pill in the HUD.
+	var red := Color(0.72, 0.16, 0.12)
+	_gas_btn = _touch_button("GAS", Vector2(-130, -140), Vector2(110, 110), Control.PRESET_BOTTOM_RIGHT, GOLD)
+	_gas_btn.add_theme_font_size_override("font_size", 24)
+	_gas_btn.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
+	_gas_btn.button_up.connect(func() -> void: Game.touch_throttle = 0.0)
+	touch_ui.add_child(_gas_btn)
+	_brake_btn = _touch_button("BRAKE", Vector2(-230, -130), Vector2(80, 70), Control.PRESET_BOTTOM_RIGHT, red)
+	_brake_btn.button_down.connect(func() -> void: Game.touch_brake = 1.0)
+	_brake_btn.button_up.connect(func() -> void: Game.touch_brake = 0.0)
+	touch_ui.add_child(_brake_btn)
+	# REV = the back button: hold to reverse. Reverse speed is
+	# auto-limited to ~20 km/h by the vehicle.
+	_rev_btn = _touch_button("REV", Vector2(-320, -120), Vector2(70, 60))
+	_rev_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
+	_rev_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
+	touch_ui.add_child(_rev_btn)
+	# LIGHT: toggles the Mule's headlights (SpotLight3D beams, range
+	# 28 m). Keyboard L does the same; the button is the touch route.
+	_light_btn = _touch_button("LIGHT", Vector2(-410, -120), Vector2(70, 60))
+	_light_btn.pressed.connect(func() -> void:
+		main_ref.vehicle.set_headlights(not main_ref.vehicle.headlights_on))
+	touch_ui.add_child(_light_btn)
+	_act_btn = _touch_button("E", Vector2(-130, -160), Vector2(100, 100))
+	_act_btn.add_theme_font_size_override("font_size", 28)
+	_act_btn.pressed.connect(func() -> void: Game.touch_interact = true)
+	touch_ui.add_child(_act_btn)
+	_jump_btn = _touch_button("JUMP", Vector2(-225, -230), Vector2(70, 70))
+	_jump_btn.pressed.connect(func() -> void: Game.touch_jump = true)
+	touch_ui.add_child(_jump_btn)
+	_run_btn = _touch_button("RUN", Vector2(-225, -140), Vector2(70, 70))
+	_run_btn.button_down.connect(func() -> void: Game.touch_run = true)
+	_run_btn.button_up.connect(func() -> void: Game.touch_run = false)
+	touch_ui.add_child(_run_btn)
+	_layout_touch()
 	touch_ui.visible = false
 	add_child(touch_ui)
 
-func _touch_button(text: String, pos: Vector2, size: Vector2, anchor: int = Control.PRESET_BOTTOM_RIGHT) -> Button:
+func _touch_button(text: String, pos: Vector2, size: Vector2, anchor: int = Control.PRESET_BOTTOM_RIGHT, accent: Color = TEAL) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.set_anchors_preset(anchor)
 	b.position = pos
 	b.size = size
-	_style_button(b, true)
+	_style_button(b, true, accent)
 	return b
+
+# FIX-15: one button set, two layouts. Driving shows the pedals, REV and
+# LIGHT and shrinks E/JUMP; on foot hides them, grows E, and shows RUN.
+# The E button's visibility is proximity-gated (see _process): it only
+# appears on foot when the character is near the vehicle.
+# NOTE: repositioning uses explicit offsets (_set_touch_rect), NOT
+# .position. Setting .position on a Control already in the tree stores
+# an ABSOLUTE position (Godot resolves the anchor at set time), so the
+# first _layout_touch put E/JUMP off-screen at negative coords.
+func _set_touch_rect(b: Button, pos: Vector2, size: Vector2) -> void:
+	b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	b.offset_left = pos.x
+	b.offset_top = pos.y
+	b.offset_right = pos.x + size.x
+	b.offset_bottom = pos.y + size.y
+
+func _layout_touch() -> void:
+	var d := Game.driving
+	_gas_btn.visible = d
+	_brake_btn.visible = d
+	_rev_btn.visible = d
+	_light_btn.visible = d
+	_run_btn.visible = not d
+	if d:
+		_set_touch_rect(_act_btn, Vector2(-90, -220), Vector2(70, 60))
+		_act_btn.add_theme_font_size_override("font_size", 18)
+		_set_touch_rect(_jump_btn, Vector2(-220, -220), Vector2(70, 60))
+	else:
+		_set_touch_rect(_act_btn, Vector2(-130, -160), Vector2(100, 100))
+		_act_btn.add_theme_font_size_override("font_size", 28)
+		_set_touch_rect(_jump_btn, Vector2(-225, -230), Vector2(70, 70))
+	_touch_driving = d
 
 func _on_joystick_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -599,6 +668,15 @@ func _on_joystick_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if Game.state != Game.State.PLAYING or main_ref == null:
 		return
+	# FIX-15: re-layout the touch buttons the moment the driving state
+	# flips, and gate the E button on proximity — it only appears on
+	# foot when the character is near the vehicle (enter radius 8 m),
+	# and while driving it is the exit button.
+	if Game.driving != _touch_driving:
+		_layout_touch()
+	var near_vehicle: bool = main_ref.player.global_position.distance_to(main_ref.vehicle.global_position) < 8.0
+	_act_btn.visible = Game.driving or near_vehicle
+	_light_btn.modulate = Color(1.0, 0.9, 0.4) if main_ref.vehicle.headlights_on else Color(1, 1, 1, 0.7)
 	_hud_timer += delta
 	if _hud_timer < 0.1:
 		return
@@ -607,7 +685,6 @@ func _process(delta: float) -> void:
 	_objective_label.text = main_ref.mission.objective_label
 	if main_ref.mission.state == "pickup" or main_ref.mission.state == "deliver":
 		_objective_label.text += "  ·  %d m" % int(main_ref.mission.objective_distance())
-	_compass_label.text = _compass_text()
 	if Game.driving:
 		_speed_label.text = "%d km/h" % int(main_ref.vehicle.speed_kmh)
 		_speed_label.visible = true
@@ -621,18 +698,3 @@ func _process(delta: float) -> void:
 		_prompt_label.text = "Walk to the Mule — then press E to drive"
 	_minimap.queue_redraw()
 
-func _compass_text() -> String:
-	var yaw: float = main_ref.rig.yaw
-	# Camera yaw 0 faces -Z (north). Heading in degrees.
-	var heading := fmod(-yaw * 180.0 / PI, 360.0)
-	if heading < 0.0:
-		heading += 360.0
-	var dirs := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-	var idx := int(round(heading / 45.0)) % 8
-	var marker := ""
-	if main_ref.mission.state == "pickup" or main_ref.mission.state == "deliver":
-		var to_obj: Vector3 = main_ref.mission.objective_pos - main_ref.player.global_position
-		var obj_angle := atan2(to_obj.x, -to_obj.z) * 180.0 / PI
-		var rel := fmod(obj_angle - heading + 540.0, 360.0) - 180.0
-		marker = "   ◆ %s %d°" % ["◀" if rel < -15.0 else ("▶" if rel > 15.0 else "▲"), int(absf(rel))]
-	return "N — E — S — W    ·    %s %d°%s" % [dirs[idx], int(heading), marker]

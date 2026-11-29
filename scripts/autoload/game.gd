@@ -22,6 +22,7 @@ var touch_steer: float = 0.0
 var touch_reverse: float = 0.0
 var touch_jump: bool = false
 var touch_interact: bool = false
+var touch_run: bool = false
 
 signal coins_changed(value: int)
 signal state_changed(new_state: int)

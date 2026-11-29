@@ -280,43 +280,78 @@ func _add_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 	st.add_vertex(b)
 	st.add_vertex(c)
 
+# One wall segment: a thin box, visual + matching collision.
+# Used so houses are hollow with a real door opening (FIX-15).
+func _add_wall_box(house: Node3D, body: StaticBody3D, size: Vector3, pos: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	house.add_child(mi)
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	col.position = pos
+	body.add_child(col)
+
 func _make_house(pos: Vector3, rot_y: float, wall_col: Color, roof_col: Color, w: float = 7.0, d: float = 5.5) -> Node3D:
 	var house := Node3D.new()
 	house.position = pos
 	house.rotation.y = rot_y
 	var gy: float = TerrainData.height_at(pos.x, pos.z)
 	house.position.y = gy
-	var walls := MeshInstance3D.new()
-	var wm := BoxMesh.new()
-	wm.size = Vector3(w, 3.0, d)
-	walls.mesh = wm
-	walls.material_override = _mat(wall_col, 0.9)
-	walls.position.y = 1.5
-	house.add_child(walls)
+	var wall_mat := _mat(wall_col, 0.9)
+	var body := StaticBody3D.new()
+	house.add_child(body)
+	# FIX-15 (scale pass): houses are HOLLOW with a REAL door opening,
+	# so the 1.8 m character (0.7 m wide) can walk in and out. Walls
+	# are 0.2 m thick; the door is 1.1 m wide x 2.1 m high (0.4 m width
+	# and 0.3 m head clearance for the character). The south wall has
+	# the opening; the other three walls are solid. The old solid
+	# 7x3x5.5 collision box made the door a painted-on panel.
+	var t := 0.2
+	var door_w := 1.1
+	var door_h := 2.1
+	# North wall (full).
+	_add_wall_box(house, body, Vector3(w, 3.0, t), Vector3(0, 1.5, -d / 2.0 + t / 2.0), wall_mat)
+	# South wall: left + right segments + lintel above the door.
+	var seg_w := w / 2.0 - door_w / 2.0
+	var seg_cx := (w / 2.0 + door_w / 2.0) / 2.0
+	_add_wall_box(house, body, Vector3(seg_w, 3.0, t), Vector3(-seg_cx, 1.5, d / 2.0 - t / 2.0), wall_mat)
+	_add_wall_box(house, body, Vector3(seg_w, 3.0, t), Vector3(seg_cx, 1.5, d / 2.0 - t / 2.0), wall_mat)
+	_add_wall_box(house, body, Vector3(door_w, 3.0 - door_h, t), Vector3(0, door_h + (3.0 - door_h) / 2.0, d / 2.0 - t / 2.0), wall_mat)
+	# East / west walls (fit between north and south walls).
+	_add_wall_box(house, body, Vector3(t, 3.0, d - 2.0 * t), Vector3(w / 2.0 - t / 2.0, 1.5, 0), wall_mat)
+	_add_wall_box(house, body, Vector3(t, 3.0, d - 2.0 * t), Vector3(-w / 2.0 + t / 2.0, 1.5, 0), wall_mat)
 	var roof := MeshInstance3D.new()
 	roof.mesh = _gable_roof(w, d, 2.2)
 	roof.material_override = _mat(roof_col, 0.85)
 	roof.position.y = 3.0
 	house.add_child(roof)
-	# Door (south face).
+	# Door panel, swung open inward against the left jamb (visual only,
+	# no collision — it never blocks the doorway).
 	var door := MeshInstance3D.new()
 	var dm := BoxMesh.new()
-	dm.size = Vector3(1.1, 2.1, 0.12)
+	dm.size = Vector3(door_w, door_h, 0.06)
 	door.mesh = dm
 	door.material_override = _mat(Color(0.35, 0.22, 0.12), 0.9)
-	door.position = Vector3(0.0, 1.05, d / 2.0 + 0.03)
+	door.position = Vector3(-door_w / 2.0, door_h / 2.0, d / 2.0 - t - door_w / 2.0)
+	door.rotation.y = PI / 2.0
 	house.add_child(door)
 	# Windows: emissive, brighten at night via shared window_mat.
-	for wx in [-2.2, 2.2]:
+	# Sill at 1.25 m — the 1.28 m jump just clears it (see SCALE.md).
+	for wx in [-(w / 2.0 - 1.3), w / 2.0 - 1.3]:
 		for wz in [-1.0, 1.0]:
 			var win := MeshInstance3D.new()
 			var wmesh := BoxMesh.new()
 			wmesh.size = Vector3(0.9, 0.9, 0.1)
 			win.mesh = wmesh
 			win.material_override = window_mat
-			win.position = Vector3(wx, 1.7, wz * (d / 2.0 + 0.02) * 2.0 / 2.0)
 			# Place on front/back faces: z = +/-d/2.
-			win.position.z = (d / 2.0 + 0.03) * signf(wz)
+			win.position = Vector3(wx, 1.7, (d / 2.0 + 0.03) * signf(wz))
 			house.add_child(win)
 	# Chimney.
 	var chim := MeshInstance3D.new()
@@ -326,15 +361,6 @@ func _make_house(pos: Vector3, rot_y: float, wall_col: Color, roof_col: Color, w
 	chim.material_override = _mat(Color(0.55, 0.50, 0.46), 0.95)
 	chim.position = Vector3(w / 2.0 - 1.0, 3.9, -d / 4.0)
 	house.add_child(chim)
-	# Collision (walls).
-	var body := StaticBody3D.new()
-	var col := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(w, 3.0, d)
-	col.shape = shape
-	col.position.y = 1.5
-	body.add_child(col)
-	house.add_child(body)
 	return house
 
 func _build_houses() -> void:
@@ -342,7 +368,13 @@ func _build_houses() -> void:
 		[Vector3(-78.0, 0, -38.0), 0.4, Color(0.93, 0.85, 0.70), Color(0.72, 0.32, 0.20)],
 		[Vector3(-62.0, 0, -46.0), -0.3, Color(0.88, 0.80, 0.62), Color(0.35, 0.42, 0.30)],
 		[Vector3(-84.0, 0, -16.0), 1.2, Color(0.90, 0.78, 0.60), Color(0.55, 0.25, 0.22)],
-		[Vector3(-56.0, 0, -14.0), 2.6, Color(0.85, 0.72, 0.55), Color(0.30, 0.35, 0.45)],
+		# FIX-15: this house was at (-56,-14), rot 2.6 — its rotated
+		# footprint reached (-57.6,-18.2), overlapping the depot door
+		# approach AND the parcel at (-58,-14). The player walking to
+		# the depot door was wedged against its wall. Moved 8 m east
+		# to (-48,-14): 11.7 m from the depot centre (half-diagonals
+		# sum 7.8 m), 10 m from the parcel, still on the village pad.
+		[Vector3(-48.0, 0, -14.0), 2.6, Color(0.85, 0.72, 0.55), Color(0.30, 0.35, 0.45)],
 	]
 	for s in specs:
 		var h := _make_house(s[0], s[1], s[2], s[3])

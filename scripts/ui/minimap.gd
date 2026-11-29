@@ -19,10 +19,25 @@ func _draw() -> void:
 	draw_arc(size * 0.5, size.x * 0.5 - 1.0, 0, TAU, 48, Color(0.9, 0.9, 0.9, 0.5), 1.5)
 	if main_ref == null:
 		return
-	# Clip drawing to the circle via a simple approach: draw inside bounds.
-	# Lake (south strip).
+	# Lake (south strip), clipped to the circle as a circular segment.
+	# The old draw_rect stuck out past the circle's lower corners.
 	var lake_top: float = (165.0 + 256.0) / 512.0 * size.y
-	draw_rect(Rect2(0, lake_top, size.x, size.y - lake_top), Color(0.15, 0.45, 0.65, 0.9))
+	var c := size * 0.5
+	var r := size.x * 0.5
+	var dy := lake_top - c.y
+	if dy < r and dy > -r:
+		var dx := sqrt(r * r - dy * dy)
+		var a_right := atan2(dy, dx)
+		var a_left := atan2(dy, -dx)
+		var seg := PackedVector2Array()
+		seg.append(Vector2(c.x - dx, lake_top))
+		seg.append(Vector2(c.x + dx, lake_top))
+		var steps := 20
+		for i in range(1, steps):
+			var a := a_right + (a_left - a_right) * float(i) / float(steps)
+			seg.append(c + Vector2(cos(a), sin(a)) * r)
+		seg.append(Vector2(c.x - dx, lake_top))
+		draw_colored_polygon(seg, Color(0.15, 0.45, 0.65, 0.9))
 	# Road loop ellipse.
 	var centre := _to_map(Vector3(-40, 0, 0))
 	var rx := 150.0 / 512.0 * size.x

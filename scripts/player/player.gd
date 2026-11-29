@@ -2,7 +2,11 @@ class_name Player
 extends CharacterBody3D
 # Third-person on-foot character. Procedural stylized rig: torso, head, hair,
 # backpack, and bone-pivot arm/leg limbs swung in code (walk/run cycle).
-# Walk 4 m/s, run 7 m/s (Shift), jump 7.5 m/s, gravity 2x for a planted feel.
+# SCALE (see Scale_and_Dimensions.md): the character is 1.8 m tall and
+# 0.7 m wide (capsule r=0.35, h=1.8); the visual rig is built at 2.0 m
+# and scaled 0.9x. Walk 4 m/s, run 7 m/s (Shift / RUN button),
+# jump 7.5 m/s with gravity 22 -> jump height 1.28 m, which just clears
+# the 1.25 m window sill.
 
 const WALK_SPEED := 4.0
 const RUN_SPEED := 7.0
@@ -27,6 +31,9 @@ func _ready() -> void:
 func _build_body() -> void:
 	_body = Node3D.new()
 	_body.name = "Rig"
+	# FIX-15 scale: the rig is modelled at 2.0 m; scale it to the
+	# canonical 1.8 m character height (capsule below matches: 1.8 m).
+	_body.scale = Vector3.ONE * 0.9
 	add_child(_body)
 	var jacket := StandardMaterial3D.new()
 	jacket.albedo_color = Color(0.10, 0.55, 0.52)
@@ -43,11 +50,12 @@ func _build_body() -> void:
 	var pack_m := StandardMaterial3D.new()
 	pack_m.albedo_color = Color(0.72, 0.45, 0.15)
 	pack_m.roughness = 0.9
-	# Collision capsule.
+	# Collision capsule: 1.8 m tall, 0.7 m wide — matches the 1.8 m
+	# character (see Scale_and_Dimensions.md). Spans y 0..1.8.
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.38
-	cap.height = 1.75
+	cap.radius = 0.35
+	cap.height = 1.8
 	col.shape = cap
 	col.position.y = 0.9
 	add_child(col)
@@ -105,7 +113,7 @@ func _physics_process(delta: float) -> void:
 		input_dir = Game.touch_move
 	var cam_basis := Basis(Vector3.UP, _camera_yaw)
 	var dir: Vector3 = (cam_basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-	is_running = Input.is_action_pressed("sprint") or Game.touch_move.length() > 0.92
+	is_running = Input.is_action_pressed("sprint") or Game.touch_run or Game.touch_move.length() > 0.92
 	var speed := RUN_SPEED if is_running else WALK_SPEED
 	is_moving = dir.length() > 0.1
 	if is_moving:
