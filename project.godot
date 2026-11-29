@@ -1,0 +1,52 @@
+; Engine configuration file.
+; AURORA VALE — M2 Vertical Slice
+; Godot 4.4.1-stable, GDScript only, fully offline.
+
+config_version=5
+
+[application]
+
+config/name="AURORA VALE"
+config/description="AURORA VALE — The valley went dark. You drive the light back. Original premium stylized cinematic 3D open-world offline game for Android and Windows PC."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+boot_splash/bg_color=Color(0.09, 0.08, 0.12, 1)
+
+[autoload]
+
+Game="*res://scripts/autoload/game.gd"
+SaveSystem="*res://scripts/autoload/save_system.gd"
+Settings="*res://scripts/autoload/settings.gd"
+AudioManager="*res://scripts/autoload/audio_manager.gd"
+TimeWeather="*res://scripts/autoload/time_weather.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/terrain_3d/plugin.cfg")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=1
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+textures/vram_compression/import_s3tc_bptc=true
+environment/defaults/default_clear_color=Color(0.53, 0.75, 0.92, 1)
+anti_aliasing/quality/msaa_3d=0
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/size.mobile=1024

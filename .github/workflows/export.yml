@@ -1,0 +1,162 @@
+name: AURORA VALE — Build & Export
+
+# M2 Vertical Slice CI: headless smoke test on every push,
+# Windows (.exe) + Android (.apk debug) exports on main/tags.
+# Godot 4.4.1 + Terrain3D v1.0.2-stable (Godot 4.4-4.6, MIT).
+# Export templates cannot be downloaded on the dev VM (proxy cap),
+# so all exports run here on GitHub-hosted runners.
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.4.1"
+  GODOT_BIN: godot
+  TERRAIN3D_VERSION: "v1.0.2-stable"
+
+jobs:
+  smoke-test:
+    name: Headless smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.4.1 (Linux headless)
+        run: |
+          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
+          sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+
+      - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
+        run: |
+          curl -sL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          unzip -q -o terrain3d.zip
+          ls addons/terrain_3d/plugin.cfg
+
+      - name: Import project (headless)
+        run: godot --headless --path . --import --quit 2>&1 | tee import.log; test ${PIPESTATUS[0]} -eq 0
+
+      - name: Run headless test suite
+        run: godot --headless --path . --quit-after 5 2>&1 | tee smoke.log; test ${PIPESTATUS[0]} -eq 0
+
+      - name: Check for errors in logs
+        run: |
+          if grep -iE "ERROR|SCRIPT ERROR" import.log smoke.log | grep -v "Godot Engine" ; then echo "ERRORS FOUND — see logs"; exit 1; fi
+          echo "No errors in headless logs."
+
+  export-windows:
+    name: Export Windows (.exe)
+    runs-on: ubuntu-latest
+    needs: smoke-test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.4.1 + export templates
+        run: |
+          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
+          sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          curl -sL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
+          ls -lh templates.tpz
+          godot --headless --export-templates-install templates.tpz
+          ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
+
+      - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
+        run: |
+          curl -sL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          unzip -q -o terrain3d.zip
+          ls addons/terrain_3d/plugin.cfg
+
+      - name: Import project (headless)
+        run: godot --headless --path . --import --quit
+
+      - name: Export Windows Desktop
+        run: |
+          mkdir -p export/windows
+          godot --headless --path . --export-release "Windows Desktop" export/windows/AURORA_VALE.exe 2>&1 | tee export-windows.log; test ${PIPESTATUS[0]} -eq 0
+          ls -lh export/windows/
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurora-vale-windows
+          path: export/windows/
+          retention-days: 30
+
+  export-android:
+    name: Export Android (.apk debug)
+    runs-on: ubuntu-latest
+    needs: smoke-test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+
+      - name: Download Godot 4.4.1 + export templates
+        run: |
+          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
+          sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+          curl -sL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
+          ls -lh templates.tpz
+          godot --headless --export-templates-install templates.tpz
+          ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
+
+      - name: Configure Godot Android export settings
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.4.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path="$(dirname $(dirname $(readlink -f $(which java))))"
+          export/android/android_sdk_path="$ANDROID_SDK_ROOT"
+          EOF
+          cat ~/.config/godot/editor_settings-4.4.tres
+
+      - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
+        run: |
+          curl -sL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          unzip -q -o terrain3d.zip
+          ls addons/terrain_3d/plugin.cfg
+
+      - name: Import project (headless)
+        run: godot --headless --path . --import --quit
+
+      - name: Export Android APK (debug)
+        run: |
+          mkdir -p export/android
+          godot --headless --path . --export-debug "Android" export/android/AURORA_VALE-debug.apk 2>&1 | tee export-android.log; test ${PIPESTATUS[0]} -eq 0
+          ls -lh export/android/
+          file export/android/AURORA_VALE-debug.apk
+
+      - name: Upload Android build
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurora-vale-android
+          path: export/android/
+          retention-days: 30

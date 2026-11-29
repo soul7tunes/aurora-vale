@@ -1,0 +1,106 @@
+extends Node
+# Game — global state machine + InputMap setup + shared session state.
+# Autoloaded first; sets up all input actions at runtime so project.godot
+# never needs hand-written serialized InputEvent objects.
+
+enum State { MENU, PLAYING, PAUSED }
+
+var state: int = State.MENU
+var coins: int = 200
+var playtime_sec: float = 0.0
+var driving: bool = false
+var reduce_motion: bool = false
+var show_touch: bool = false
+var mission_state: String = "idle"  # idle | pickup | deliver | done
+var shards_collected: int = 0
+
+# Touch input state, written by the touch UI, read by player/vehicle.
+var touch_move: Vector2 = Vector2.ZERO
+var touch_throttle: float = 0.0
+var touch_brake: float = 0.0
+var touch_steer: float = 0.0
+var touch_jump: bool = false
+var touch_interact: bool = false
+
+signal coins_changed(value: int)
+signal state_changed(new_state: int)
+signal toast_requested(text: String, kind: String)
+signal mission_changed(new_state: String)
+
+func _ready() -> void:
+	_setup_input()
+	# Touch controls appear automatically on touch devices.
+	show_touch = DisplayServer.is_touchscreen_available()
+
+func _setup_input() -> void:
+	_add_key_action("move_forward", [KEY_W, KEY_UP])
+	_add_key_action("move_back", [KEY_S, KEY_DOWN])
+	_add_key_action("move_left", [KEY_A, KEY_LEFT])
+	_add_key_action("move_right", [KEY_D, KEY_RIGHT])
+	_add_key_action("jump", [KEY_SPACE])
+	_add_key_action("sprint", [KEY_SHIFT])
+	_add_key_action("interact", [KEY_E])
+	_add_key_action("handbrake", [KEY_SPACE])
+	_add_key_action("headlights", [KEY_L])
+	_add_key_action("horn", [KEY_H])
+	_add_key_action("pause", [KEY_ESCAPE, KEY_P])
+	_add_key_action("save_game", [KEY_F5])
+	_add_joypad_action("jump", JOY_BUTTON_A)
+	_add_joypad_action("interact", JOY_BUTTON_X)
+	_add_joypad_action("handbrake", JOY_BUTTON_A)
+	_add_joypad_action("pause", JOY_BUTTON_START)
+	_add_joypad_action("horn", JOY_BUTTON_DPAD_DOWN)
+	_add_joypad_action("headlights", JOY_BUTTON_DPAD_UP)
+	# Left stick drives the move actions.
+	_add_joypad_motion("move_forward", JOY_AXIS_LEFT_Y, -1.0)
+	_add_joypad_motion("move_back", JOY_AXIS_LEFT_Y, 1.0)
+	_add_joypad_motion("move_left", JOY_AXIS_LEFT_X, -1.0)
+	_add_joypad_motion("move_right", JOY_AXIS_LEFT_X, 1.0)
+	# Right trigger = throttle, left trigger = brake (vehicle reads these too).
+	_add_joypad_motion("move_forward", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_add_joypad_motion("move_back", JOY_AXIS_TRIGGER_LEFT, 1.0)
+
+func _add_key_action(action: StringName, keys: Array) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
+	for k in keys:
+		var ev := InputEventKey.new()
+		ev.physical_keycode = k
+		if not InputMap.action_has_event(action, ev):
+			InputMap.action_add_event(action, ev)
+
+func _add_joypad_action(action: StringName, button: JoyButton) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
+	var ev := InputEventJoypadButton.new()
+	ev.button_index = button
+	if not InputMap.action_has_event(action, ev):
+		InputMap.action_add_event(action, ev)
+
+func _add_joypad_motion(action: StringName, axis: JoyAxis, value: float) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
+	var ev := InputEventJoypadMotion.new()
+	ev.axis = axis
+	ev.axis_value = value
+	if not InputMap.action_has_event(action, ev):
+		InputMap.action_add_event(action, ev)
+
+func set_state(s: int) -> void:
+	state = s
+	state_changed.emit(s)
+
+func add_coins(amount: int) -> void:
+	coins += amount
+	coins_changed.emit(coins)
+
+func toast(text: String, kind: String = "info") -> void:
+	toast_requested.emit(text, kind)
+
+func set_mission(s: String) -> void:
+	mission_state = s
+	mission_changed.emit(s)
+
+func _process(delta: float) -> void:
+	if state == State.PLAYING:
+		playtime_sec += delta

@@ -1,0 +1,8 @@
+.godot/
+export/
+*.import
+assets-staging/
+*.keystore
+*.jks
+local/
+addons/terrain_3d/
