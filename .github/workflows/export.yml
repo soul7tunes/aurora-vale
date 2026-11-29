@@ -28,7 +28,7 @@ jobs:
 
       - name: Download Godot 4.4.1 (Linux headless)
         run: |
-          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+          curl -fsSL --retry 3 --max-time 900 -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
           unzip -q godot.zip
           chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
           sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
@@ -36,7 +36,7 @@ jobs:
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
-          curl -fsSL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          curl -fsSL --retry 3 --max-time 900 -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
           test "$(stat -c%s terrain3d.zip)" = "42312488" || { echo "Terrain3D zip size mismatch"; exit 1; }
           unzip -q -o terrain3d.zip
           ls addons/terrain_3d/plugin.cfg
@@ -66,22 +66,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache Godot + export templates
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-cache
+          key: godot-4.4.1-cache-v1
+
       - name: Download Godot 4.4.1 + export templates
         run: |
-          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
-          unzip -q godot.zip
-          chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
-          sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/godot-cache
+          if [ ! -s ~/godot-cache/godot.zip ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip; fi
+          test -s ~/godot-cache/godot.zip || { echo "Godot download failed or empty"; exit 1; }
+          unzip -q -o ~/godot-cache/godot.zip -d ~/godot-cache
+          chmod +x ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
+          sudo mv ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
-          test -s templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
-          ls -lh templates.tpz
-          godot --headless --export-templates-install templates.tpz
+          if [ ! -s ~/godot-cache/templates.tpz ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz; fi
+          test -s ~/godot-cache/templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
+          ls -lh ~/godot-cache/templates.tpz
+          godot --headless --export-templates-install ~/godot-cache/templates.tpz
           ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
-          curl -fsSL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          curl -fsSL --retry 3 --max-time 900 -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
           test "$(stat -c%s terrain3d.zip)" = "42312488" || { echo "Terrain3D zip size mismatch"; exit 1; }
           unzip -q -o terrain3d.zip
           ls addons/terrain_3d/plugin.cfg
@@ -125,17 +133,25 @@ jobs:
           sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
 
+      - name: Cache Godot + export templates
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-cache
+          key: godot-4.4.1-cache-v1
+
       - name: Download Godot 4.4.1 + export templates
         run: |
-          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
-          unzip -q godot.zip
-          chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
-          sudo mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/godot-cache
+          if [ ! -s ~/godot-cache/godot.zip ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/godot.zip https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip; fi
+          test -s ~/godot-cache/godot.zip || { echo "Godot download failed or empty"; exit 1; }
+          unzip -q -o ~/godot-cache/godot.zip -d ~/godot-cache
+          chmod +x ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
+          sudo mv ~/godot-cache/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 /usr/local/bin/godot
           godot --version
-          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz
-          test -s templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
-          ls -lh templates.tpz
-          godot --headless --export-templates-install templates.tpz
+          if [ ! -s ~/godot-cache/templates.tpz ]; then curl -fsSL --retry 3 --max-time 900 -o ~/godot-cache/templates.tpz https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_export_templates.tpz; fi
+          test -s ~/godot-cache/templates.tpz || { echo "Export templates download failed or empty"; exit 1; }
+          ls -lh ~/godot-cache/templates.tpz
+          godot --headless --export-templates-install ~/godot-cache/templates.tpz
           ls ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable/
 
       - name: Configure Godot Android export settings
@@ -151,7 +167,7 @@ jobs:
 
       - name: Download Terrain3D v1.0.2 (addon binaries not stored in repo)
         run: |
-          curl -fsSL -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
+          curl -fsSL --retry 3 --max-time 900 -o terrain3d.zip https://github.com/TokisanGames/Terrain3D/releases/download/v1.0.2-stable/Terrain3D_v1.0.2-stable.zip
           test "$(stat -c%s terrain3d.zip)" = "42312488" || { echo "Terrain3D zip size mismatch"; exit 1; }
           unzip -q -o terrain3d.zip
           ls addons/terrain_3d/plugin.cfg
