@@ -11,7 +11,12 @@ enum State { MENU, PLAYING, PAUSED }
 # stays as a synced bool for the existing readers (vehicle, UI,
 # missions) — it is true only while IN_VEHICLE. Always change mode
 # through set_control_mode(), never by assigning `driving` directly.
-enum ControlMode { ON_FOOT, ENTERING_VEHICLE, IN_VEHICLE, EXITING_VEHICLE }
+# FIX-20: INTERACTING is the brief state while a world interaction
+# (a building door) is animating. The player can still move during it
+# (player.gd allows ON_FOOT or INTERACTING); vehicle entry is blocked
+# until it settles back to ON_FOOT. PAUSED is NOT a ControlMode — it
+# lives in Game.State (MENU/PLAYING/PAUSED) and pauses the whole tree.
+enum ControlMode { ON_FOOT, ENTERING_VEHICLE, IN_VEHICLE, EXITING_VEHICLE, INTERACTING }
 
 var control_mode: int = ControlMode.ON_FOOT
 

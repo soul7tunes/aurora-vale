@@ -31,13 +31,18 @@ var _selftest_t0: int = 0
 var _selftest_stage: int = 0
 var _selftest_vehicle_start: Vector3 = Vector3.ZERO
 var _selftest_failures: Array[String] = []
-# FIX-19: the interaction prompt the UI shows ("ENTER VEHICLE",
-# "MOVE TO DRIVER SIDE", "Vehicle is moving…", or "" when too far)
-# and whether the E button may be used right now. Recomputed every
-# frame in _update_entry_prompt().
+# FIX-20 unified interaction state (spec §4, §7, §10). One prompt,
+# one availability flag, one active kind — the vehicle driver door
+# and building doors share it, nearest wins. entry_prompt /
+# entry_allowed stay as synced aliases for the vehicle case so older
+# readers keep working.
 var entry_prompt: String = ""
 var entry_allowed: bool = false
-# FIX-19: enter/exit transition state (smoothstep lerp of the player
+var interaction_prompt: String = ""
+var interaction_available: bool = false
+var interaction_kind: String = ""
+var _active_door = null
+# FIX-20: enter/exit transition state (smoothstep lerp of the player
 # from the door to the seat and back — never an instant teleport).
 var _transition_active: bool = false
 var _transition_t: float = 0.0
@@ -46,6 +51,7 @@ var _transition_from: Vector3 = Vector3.ZERO
 var _transition_to: Vector3 = Vector3.ZERO
 var _transition_yaw_from: float = 0.0
 var _transition_yaw_to: float = 0.0
+var _door_timer: float = 0.0
 
 func _ready() -> void:
 	randomize()
@@ -75,6 +81,12 @@ func _ready() -> void:
 	mission.on_completed = _on_mission_completed
 	ui = CanvasLayer.new()
 	ui.name = "UI"
+	# FIX-20: the UI must keep processing while the tree is paused,
+	# or the pause menu's Resume / Settings / Quit buttons are dead
+	# (a Control with process_mode INHERIT never receives gui_input
+	# while paused — the player was stuck in PAUSED with no way out).
+	# Gameplay nodes stay INHERIT, so pausing still freezes the game.
+	ui.process_mode = Node.PROCESS_MODE_ALWAYS
 	var ui_script := UIManagerScript.new()
 	ui_script.name = "UIManager"
 	ui.add_child(ui_script)
@@ -267,17 +279,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("pause"):
 			_pause_game()
 			return
+		# Captured-mouse orbit (desktop). Touch camera drags live in
+		# TouchControls now (FIX-20) — the old _unhandled_input
+		# ScreenDrag branch double-rotated the camera and fired for
+		# drags that started on buttons.
 		if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			var mm := event as InputEventMouseMotion
 			var s := 0.0028 * Settings.camera_sensitivity
 			var inv := -1.0 if Settings.invert_y else 1.0
 			rig.add_look(mm.relative.x * s, mm.relative.y * s * inv)
-		elif event is InputEventScreenDrag:
-			var sd := event as InputEventScreenDrag
-			# Right-half drags steer the camera (left half is the joystick).
-			if sd.position.x > get_viewport().get_visible_rect().size.x * 0.45:
-				var s2 := 0.006 * Settings.camera_sensitivity
-				rig.add_look(sd.relative.x * s2, sd.relative.y * s2)
 	elif Game.state == Game.State.PAUSED:
 		if event.is_action_pressed("pause"):
 			_resume_game()
@@ -318,42 +328,86 @@ func _update_rain_follow() -> void:
 # over ~0.7 s, never teleported). Only the controls for the current
 # state are live — player.gd and mule.gd gate on control_mode, so a
 # transition never lets both sets of controls run at once.
+# FIX-20: INTERACTING is the brief state while a building door swings
+# open/closed. The player keeps moving during it (player.gd allows
+# ON_FOOT or INTERACTING); the door settles it back to ON_FOOT.
 func _handle_enter_exit(delta: float) -> void:
 	match Game.control_mode:
 		Game.ControlMode.ON_FOOT:
-			_update_entry_prompt()
+			_update_interactions()
 			if Input.is_action_just_pressed("interact") or Game.touch_interact:
 				Game.touch_interact = false
-				_try_enter_vehicle()
+				_activate_interaction()
 		Game.ControlMode.IN_VEHICLE:
 			if Input.is_action_just_pressed("interact") or Game.touch_interact:
 				Game.touch_interact = false
 				_try_exit_vehicle()
+		Game.ControlMode.INTERACTING:
+			Game.touch_interact = false
+			_door_timer -= delta
+			if _door_timer <= 0.0:
+				Game.set_control_mode(Game.ControlMode.ON_FOOT)
 		Game.ControlMode.ENTERING_VEHICLE, Game.ControlMode.EXITING_VEHICLE:
 			Game.touch_interact = false
 			_advance_transition(delta)
 
+# Dispatches the active interaction: vehicle entry, or a door toggle.
+func _activate_interaction() -> void:
+	if interaction_kind == "door" and _active_door != null:
+		_active_door.interact()
+		Game.set_control_mode(Game.ControlMode.INTERACTING)
+		_door_timer = _active_door.swing_duration
+		AudioManager.play_click()
+		return
+	_try_enter_vehicle()
+
 # Recomputes the interaction prompt every frame while on foot. The
 # door marker is shown only while the player is on foot and near
-# enough to see it.
-func _update_entry_prompt() -> void:
+# enough to see it. Nearest interactable wins (vehicle door vs
+# building door), so the prompt is never ambiguous.
+func _update_interactions() -> void:
+	interaction_prompt = ""
+	interaction_available = false
+	interaction_kind = ""
+	_active_door = null
+	entry_prompt = ""
+	entry_allowed = false
 	var dist_vehicle: float = player.global_position.distance_to(vehicle.global_position)
-	var near: bool = dist_vehicle < Mule.PROMPT_RANGE
-	vehicle.set_door_marker_visible(near and Game.control_mode == Game.ControlMode.ON_FOOT)
-	if not near:
-		entry_prompt = ""
-		entry_allowed = false
+	var near_vehicle: bool = dist_vehicle < Mule.PROMPT_RANGE
+	vehicle.set_door_marker_visible(near_vehicle and Game.control_mode == Game.ControlMode.ON_FOOT)
+	# Nearest building door in range.
+	var best_door = null
+	var best_door_dist := 1e9
+	for d in world.doors:
+		var dd: float = player.global_position.distance_to(d.interaction_position())
+		if dd < d.interaction_radius and dd < best_door_dist:
+			best_door = d
+			best_door_dist = dd
+	# Vehicle wins ties / is preferred when the player is right at
+	# its door; otherwise the door wins.
+	var veh_door_dist := 1e9
+	if near_vehicle:
+		veh_door_dist = player.global_position.distance_to(vehicle.driver_door_global())
+	if near_vehicle and veh_door_dist <= best_door_dist:
+		if vehicle.is_moving():
+			interaction_prompt = "Vehicle is moving…"
+			entry_prompt = interaction_prompt
+			return
+		if vehicle.can_enter_at(player.global_position):
+			interaction_prompt = "ENTER VEHICLE  (E)"
+			interaction_available = true
+			interaction_kind = "vehicle"
+			entry_prompt = interaction_prompt
+			entry_allowed = true
+		else:
+			interaction_prompt = "MOVE TO DRIVER SIDE"
+			entry_prompt = interaction_prompt
 		return
-	if vehicle.is_moving():
-		entry_prompt = "Vehicle is moving…"
-		entry_allowed = false
-		return
-	if vehicle.can_enter_at(player.global_position):
-		entry_prompt = "ENTER VEHICLE  (E)"
-		entry_allowed = true
-	else:
-		entry_prompt = "MOVE TO DRIVER SIDE"
-		entry_allowed = false
+	if best_door != null:
+		interaction_prompt = best_door.prompt_text()
+		interaction_available = true
+		interaction_kind = "door"
+		_active_door = best_door
 
 func _try_enter_vehicle() -> void:
 	if vehicle.is_seat_occupied():

@@ -6,6 +6,8 @@ extends Node3D
 # vertex colours + HeightMapShape3D collision (non-uniform scale 4,1,4 so the
 # 129x129 grid spans 512 m). Foliage/rocks/grass are MultiMeshInstance3D.
 
+const DoorScript := preload("res://scripts/world/door.gd")
+
 const GRID := 129
 const CELL := 4.0
 
@@ -15,6 +17,12 @@ var beacon: Node3D
 var beacon_marker: MeshInstance3D
 var shards: Array[Node3D] = []
 var lamps: Array[OmniLight3D] = []
+# FIX-20: the interactive doors (Phase D). Only buildings given a
+# Door node are enterable this way; the rest keep their open doors.
+# Untyped Array on purpose: the Door class_name is registered in the
+# editor's global class cache, which a headless/CI run may not have
+# rebuilt yet — a typed Array[Door] fails to parse there.
+var doors: Array = []
 var parcel_pos := Vector3(-58.0, 0.0, -14.0)
 var dock_pos := Vector3(-40.0, 0.0, 150.0)
 var player_spawn := Vector3(-54.0, 0.0, -28.0)
@@ -297,7 +305,7 @@ func _add_wall_box(house: Node3D, body: StaticBody3D, size: Vector3, pos: Vector
 	col.position = pos
 	body.add_child(col)
 
-func _make_house(pos: Vector3, rot_y: float, wall_col: Color, roof_col: Color, w: float = 7.0, d: float = 5.5) -> Node3D:
+func _make_house(pos: Vector3, rot_y: float, wall_col: Color, roof_col: Color, w: float = 7.0, d: float = 5.5, with_door: bool = false) -> Node3D:
 	var house := Node3D.new()
 	house.position = pos
 	house.rotation.y = rot_y
@@ -331,16 +339,28 @@ func _make_house(pos: Vector3, rot_y: float, wall_col: Color, roof_col: Color, w
 	roof.material_override = _mat(roof_col, 0.85)
 	roof.position.y = 3.0
 	house.add_child(roof)
-	# Door panel, swung open inward against the left jamb (visual only,
-	# no collision — it never blocks the doorway).
-	var door := MeshInstance3D.new()
-	var dm := BoxMesh.new()
-	dm.size = Vector3(door_w, door_h, 0.06)
-	door.mesh = dm
-	door.material_override = _mat(Color(0.35, 0.22, 0.12), 0.9)
-	door.position = Vector3(-door_w / 2.0, door_h / 2.0, d / 2.0 - t - door_w / 2.0)
-	door.rotation.y = PI / 2.0
-	house.add_child(door)
+	# FIX-20 (Phase D): one test building gets a REAL interactive door.
+	# It starts CLOSED (blocks the doorway with collision) and opens
+	# around its hinge when the player presses Interact. The other
+	# houses keep the old visual-only door, swung open against the
+	# left jamb, so their doorways stay walkable.
+	if with_door:
+		var door_node := DoorScript.new()
+		door_node.name = "Door"
+		door_node.setup(door_w, door_h, Vector3(-door_w / 2.0, 0.0, d / 2.0 - t / 2.0), _mat(Color(0.35, 0.22, 0.12), 0.9))
+		house.add_child(door_node)
+		doors.append(door_node)
+	else:
+		# Door panel, swung open inward against the left jamb (visual only,
+		# no collision — it never blocks the doorway).
+		var door := MeshInstance3D.new()
+		var dm := BoxMesh.new()
+		dm.size = Vector3(door_w, door_h, 0.06)
+		door.mesh = dm
+		door.material_override = _mat(Color(0.35, 0.22, 0.12), 0.9)
+		door.position = Vector3(-door_w / 2.0, door_h / 2.0, d / 2.0 - t - door_w / 2.0)
+		door.rotation.y = PI / 2.0
+		house.add_child(door)
 	# Windows: emissive, brighten at night via shared window_mat.
 	# Sill at 1.25 m — the 1.28 m jump just clears it (see SCALE.md).
 	for wx in [-(w / 2.0 - 1.3), w / 2.0 - 1.3]:
@@ -374,10 +394,13 @@ func _build_houses() -> void:
 		# the depot door was wedged against its wall. Moved 8 m east
 		# to (-48,-14): 11.7 m from the depot centre (half-diagonals
 		# sum 7.8 m), 10 m from the parcel, still on the village pad.
-		[Vector3(-48.0, 0, -14.0), 2.6, Color(0.85, 0.72, 0.55), Color(0.30, 0.35, 0.45)],
+		# FIX-20: this is the ONE test building with a real
+		# interactive door (Phase D) — closed by default, opens on
+		# its hinge with the Interact key.
+		[Vector3(-48.0, 0, -14.0), 2.6, Color(0.85, 0.72, 0.55), Color(0.30, 0.35, 0.45), true],
 	]
 	for s in specs:
-		var h := _make_house(s[0], s[1], s[2], s[3])
+		var h := _make_house(s[0], s[1], s[2], s[3], 7.0, 5.5, bool(s[4]) if s.size() > 4 else false)
 		h.name = "House"
 		add_child(h)
 	# Depot shed (parcel pickup point) + crate.

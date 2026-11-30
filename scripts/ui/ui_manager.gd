@@ -6,6 +6,7 @@ extends CanvasLayer
 # touch controls (virtual joystick + pedals + action buttons).
 
 const MinimapScript := preload("res://scripts/ui/minimap.gd")
+const TouchControlsScript := preload("res://scripts/ui/touch_controls.gd")
 
 const TEAL := Color(0.05, 0.58, 0.53)
 const GOLD := Color(0.85, 0.47, 0.02)
@@ -32,10 +33,14 @@ var _hud_timer: float = 0.0
 var _settings_from_pause: bool = false
 var _joystick_base: Control
 var _joystick_knob: Control
-var _joy_zone: Control
-var _joy_active: bool = false
-var _joy_touch_index: int = -1
-var _joy_home: Vector2 = Vector2(110, 352)
+# FIX-20: the touch system is now one centralized node
+# (TouchControls) — fixed joystick, camera look area, independent
+# multi-touch tracking by touch index. The old per-Control gui_input
+# joystick zone is gone. Untyped var + preload on purpose: the
+# TouchControls class_name is registered in the editor's global class
+# cache, which a headless/CI run may not have rebuilt yet.
+var _touch_controls = null
+var _pause_btn: Button
 # FIX-17: the touch buttons, re-laid-out per state (driving vs on foot).
 var _gas_btn: Button
 var _brake_btn: Button
@@ -223,6 +228,7 @@ func _build_hud() -> void:
 	var pause_b := Button.new()
 	pause_b.text = "II"
 	pause_b.custom_minimum_size = Vector2(40, 32)
+	_pause_btn = pause_b
 	var pb := StyleBoxFlat.new()
 	pb.bg_color = NIGHT_PANEL
 	pb.corner_radius_top_left = 10
@@ -500,6 +506,11 @@ func _build_settings() -> void:
 		Settings.invert_y = on
 		Settings.save_settings())
 	vb.add_child(inv)
+	# FIX-20: camera sensitivity (spec §1, §8) — the setting existed
+	# but there was no UI to change it.
+	_add_slider_row(vb, "Camera sensitivity", (Settings.camera_sensitivity - 0.5) / 1.5, func(v: float) -> void:
+		Settings.camera_sensitivity = 0.5 + v * 1.5
+		Settings.save_settings())
 	var rm := CheckButton.new()
 	rm.text = "Reduce motion (no FOV kick / shake)"
 	rm.button_pressed = Game.reduce_motion
@@ -559,47 +570,15 @@ func _build_touch() -> void:
 	touch_ui = Control.new()
 	touch_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	touch_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# FIX-17 move zone: the invisible area where the FLOATING joystick
-	# lives (like PUBG/GTA). Added FIRST so the buttons (added later)
-	# sit on top of it. The base appears where the thumb lands, so
-	# every direction is reachable — the old fixed base only registered
-	# touches that started ON its 160px circle, which is why on a real
-	# phone it felt like it "only goes forward".
-	_joy_zone = Control.new()
-	_joy_zone.size = Vector2(576, 432)
-	_joy_zone.mouse_filter = Control.MOUSE_FILTER_STOP
-	_joy_zone.gui_input.connect(_on_joystick_input)
-	touch_ui.add_child(_joy_zone)
-	# Floating joystick visual: the circle that appears at the thumb.
-	_joystick_base = Control.new()
-	_joystick_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var base_draw := ColorRect.new()
-	# Dark base: reads on pale day ground AND on dark night ground
-	# (a white base vanished against the pale valley floor).
-	# FIX-12: children MUST ignore the mouse, or they swallow every
-	# touch themselves and the zone's gui_input never fires.
-	base_draw.color = Color(0, 0, 0, 0.35)
-	base_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	base_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_joystick_base.add_child(base_draw)
-	_joystick_knob = ColorRect.new()
-	_joystick_knob.color = Color(1, 1, 1, 0.75)
-	_joystick_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_joystick_base.add_child(_joystick_knob)
-	var move_label := Label.new()
-	move_label.text = "MOVE"
-	move_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	move_label.add_theme_font_size_override("font_size", 14)
-	move_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
-	move_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	# FIX-12: with a CENTER_BOTTOM anchor the label's left edge sits at
-	# the parent's centre, so offset by -half the width to truly centre it
-	# (it used to render half-clipped off the right edge of the base).
-	move_label.position = Vector2(-80, -24)
-	move_label.size = Vector2(160, 20)
-	move_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_joystick_base.add_child(move_label)
-	_joy_zone.add_child(_joystick_base)
+	# FIX-20: one centralized touch node (TouchControls) owns the
+	# fixed joystick + camera look area + multi-touch tracking. It is
+	# added FIRST so the buttons (added later) sit on top of it. The
+	# old FIX-17 floating joystick zone is gone — the base is FIXED
+	# now (spec §1), and the capture region is the whole bottom of
+	# the move side, so a thumb landing anywhere there starts a drag.
+	_touch_controls = TouchControlsScript.new()
+	_touch_controls.setup(main_ref, main_ref.rig)
+	touch_ui.add_child(_touch_controls)
 	# FIX-17 steer buttons (driving, Buttons mode): hold to steer.
 	# Thumb-zone position: bottom corner of the move side, big targets.
 	_steer_l_btn = _touch_button("◀", Vector2(26, -140), Vector2(90, 80), true)
@@ -612,14 +591,12 @@ func _build_touch() -> void:
 	_steer_r_btn.button_down.connect(func() -> void: Game.touch_steer = 1.0)
 	_steer_r_btn.button_up.connect(func() -> void: Game.touch_steer = 0.0)
 	touch_ui.add_child(_steer_r_btn)
-	# FIX-15 (Sample C Minimal): two button sets, one per state.
-	# Driving: big gold GAS, REV (back, full speed), LIGHT, E, JUMP.
-	# On foot: big E, JUMP, RUN (sprint). E + JUMP are the same buttons,
-	# repositioned when the state changes (see _layout_touch).
-	# FIX-17: the ◀ ▶ steer buttons are back for driving (default
-	# Steering = Buttons); the joystick replaces them when the user
-	# picks Steering = Joystick in Settings. Pause sits in the
-	# top-right pill in the HUD.
+	# FIX-20 thumb-zone layout (spec §1, §5). Action cluster on the
+	# action side (right by default): JUMP is the big primary thumb
+	# target bottom-right, RUN sits left of it, Interact (E) above
+	# it. Driving: big gold GAS bottom-right, BRAKE + REV left of
+	# it, LIGHT small and out of the way, EXIT above GAS — big and
+	# easy to tap. JUMP is hidden while driving (no vehicle jump).
 	_gas_btn = _touch_button("GAS", Vector2(-130, -140), Vector2(110, 110), false, GOLD)
 	_gas_btn.add_theme_font_size_override("font_size", 24)
 	_gas_btn.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
@@ -629,35 +606,42 @@ func _build_touch() -> void:
 	# Hold it to go back at full speed (same top speed as forward);
 	# it also brakes forward motion. FIX-19 adds a real BRAKE button
 	# back beside it (the spec asks for both).
-	_rev_btn = _touch_button("REV", Vector2(-230, -130), Vector2(80, 70))
+	_rev_btn = _touch_button("REV", Vector2(-340, -130), Vector2(80, 70))
 	_rev_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
 	_rev_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
 	touch_ui.add_child(_rev_btn)
-	_brake_btn = _touch_button("BRAKE", Vector2(-320, -130), Vector2(80, 70))
+	_brake_btn = _touch_button("BRAKE", Vector2(-250, -130), Vector2(80, 70))
 	_brake_btn.button_down.connect(func() -> void: Game.touch_brake = 1.0)
 	_brake_btn.button_up.connect(func() -> void: Game.touch_brake = 0.0)
 	touch_ui.add_child(_brake_btn)
 	# LIGHT: toggles the Mule's headlights (SpotLight3D beams, range
 	# 28 m). Keyboard L does the same; the button is the touch route.
-	_light_btn = _touch_button("LIGHT", Vector2(-410, -120), Vector2(70, 60))
+	_light_btn = _touch_button("LIGHT", Vector2(-430, -120), Vector2(70, 60))
 	_light_btn.pressed.connect(func() -> void:
 		main_ref.vehicle.set_headlights(not main_ref.vehicle.headlights_on))
 	touch_ui.add_child(_light_btn)
-	_act_btn = _touch_button("E", Vector2(-130, -160), Vector2(100, 100))
+	# FIX-20: Interact/Exit fires on button_down (press), not on
+	# release — the old `pressed` made EXIT feel dead when the
+	# vehicle was still rolling or the tap was quick.
+	_act_btn = _touch_button("E", Vector2(-120, -260), Vector2(90, 90))
 	_act_btn.add_theme_font_size_override("font_size", 28)
-	_act_btn.pressed.connect(func() -> void: Game.touch_interact = true)
+	_act_btn.button_down.connect(func() -> void: Game.touch_interact = true)
 	touch_ui.add_child(_act_btn)
-	_jump_btn = _touch_button("JUMP", Vector2(-225, -230), Vector2(70, 70))
-	_jump_btn.pressed.connect(func() -> void: Game.touch_jump = true)
+	_jump_btn = _touch_button("JUMP", Vector2(-120, -140), Vector2(100, 100))
+	_jump_btn.button_down.connect(func() -> void: Game.touch_jump = true)
 	touch_ui.add_child(_jump_btn)
-	_run_btn = _touch_button("RUN", Vector2(-225, -140), Vector2(70, 70))
+	_run_btn = _touch_button("RUN", Vector2(-240, -150), Vector2(80, 80))
 	_run_btn.button_down.connect(func() -> void: Game.touch_run = true)
 	_run_btn.button_up.connect(func() -> void: Game.touch_run = false)
 	touch_ui.add_child(_run_btn)
+	# The touch system must not claim a touch that starts on a
+	# button, the HUD pause button, or the minimap — those keep
+	# their own input. Everything else is joystick / camera.
+	_touch_controls.set_blocking_controls([_steer_l_btn, _steer_r_btn, _gas_btn, _rev_btn, _brake_btn, _light_btn, _act_btn, _jump_btn, _run_btn, _pause_btn, _minimap])
+	add_child(touch_ui)
 	_apply_controls_side()
 	_layout_touch()
 	touch_ui.visible = false
-	add_child(touch_ui)
 
 # FIX-17: every touch button's canonical rect (pos/size + which cluster
 # it belongs to) is recorded here, so _apply_controls_side can re-place
@@ -691,36 +675,17 @@ func _place_touch(b: Control, pos: Vector2, size: Vector2, on_move_side: bool) -
 	b.offset_right = p.x + size.x
 	b.offset_bottom = p.y + size.y
 
-# FIX-17 joystick metrics by size setting: [base px, radius, knob px].
-func _joy_metrics() -> Array:
-	match Settings.joystick_size:
-		Settings.JoySize.SMALL:
-			return [140.0, 48.0, 56.0]
-		Settings.JoySize.LARGE:
-			return [190.0, 68.0, 76.0]
-		_:
-			return [160.0, 56.0, 64.0]
-
-func _joy_home_centre() -> Vector2:
-	# Home spot of the joystick base inside the zone (zone is 576x432).
-	if Settings.controls_side == Settings.ControlsSide.RIGHT:
-		return Vector2(576.0 - 110.0, 352.0)
-	return Vector2(110.0, 352.0)
-
+# FIX-20: the joystick metrics live in TouchControls now (it owns
+# the fixed base). This just forwards the size change so the base
+# re-lays-out when the user picks a new size in Settings.
 func _apply_joystick_size() -> void:
-	var m := _joy_metrics()
-	var base_px: float = m[0]
-	var knob_px: float = m[2]
-	_joystick_base.size = Vector2(base_px, base_px)
-	_joystick_knob.size = Vector2(knob_px, knob_px)
-	_joy_home = _joy_home_centre()
-	_joystick_base.position = _joy_home - Vector2(base_px, base_px) * 0.5
-	_joystick_knob.position = Vector2(base_px - knob_px, base_px - knob_px) * 0.5
+	if _touch_controls != null:
+		_touch_controls.apply_layout()
 
 # FIX-15: one button set, two layouts. Driving shows the pedals,
-# REV, BRAKE and LIGHT and shrinks E/JUMP; on foot hides them, grows
-# E, and shows RUN. FIX-19: the E button is gated on Main's entry
-# state (see _process) — it only appears on foot at the driver door.
+# REV, BRAKE and LIGHT and the big EXIT; on foot hides them, shows
+# JUMP + RUN and the contextual E. FIX-20: JUMP is hidden while
+# driving (the Mule has no jump mechanic) and EXIT is big.
 # NOTE: repositioning uses explicit offsets (_set_touch_rect), NOT
 # .position. Setting .position on a Control already in the tree stores
 # an ABSOLUTE position (Godot resolves the anchor at set time), so the
@@ -733,18 +698,6 @@ func _set_touch_rect(b: Button, pos: Vector2, size: Vector2) -> void:
 # and (re)applies the joystick size. Called at build, from the Settings
 # rows, and from _process as a safety net if a setting changed.
 func _apply_controls_side() -> void:
-	if Settings.controls_side == Settings.ControlsSide.RIGHT:
-		_joy_zone.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		_joy_zone.offset_left = -576
-		_joy_zone.offset_top = -432
-		_joy_zone.offset_right = 0
-		_joy_zone.offset_bottom = 0
-	else:
-		_joy_zone.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		_joy_zone.offset_left = 0
-		_joy_zone.offset_top = -432
-		_joy_zone.offset_right = 576
-		_joy_zone.offset_bottom = 0
 	for b in _touch_rects.keys():
 		var r: Array = _touch_rects[b]
 		_place_touch(b, r[0], r[1], r[2])
@@ -759,6 +712,7 @@ func _layout_touch() -> void:
 	_brake_btn.visible = d
 	_light_btn.visible = d
 	_run_btn.visible = not d
+	_jump_btn.visible = not d
 	# FIX-19: while seated the action button is the exit — label it
 	# EXIT so nobody has to guess; on foot it is the interact key.
 	_act_btn.text = "EXIT" if d else "E"
@@ -767,84 +721,25 @@ func _layout_touch() -> void:
 	var joy_mode := Settings.steering_mode == Settings.Steering.JOYSTICK
 	_steer_l_btn.visible = d and not joy_mode
 	_steer_r_btn.visible = d and not joy_mode
-	_joy_zone.visible = not d or joy_mode
 	if d:
-		_set_touch_rect(_act_btn, Vector2(-90, -220), Vector2(70, 60))
-		_act_btn.add_theme_font_size_override("font_size", 18)
-		_set_touch_rect(_jump_btn, Vector2(-220, -220), Vector2(70, 60))
+		_set_touch_rect(_act_btn, Vector2(-120, -270), Vector2(90, 70))
+		_act_btn.add_theme_font_size_override("font_size", 20)
 	else:
-		_set_touch_rect(_act_btn, Vector2(-130, -160), Vector2(100, 100))
+		_set_touch_rect(_act_btn, Vector2(-120, -260), Vector2(90, 90))
 		_act_btn.add_theme_font_size_override("font_size", 28)
-		_set_touch_rect(_jump_btn, Vector2(-225, -230), Vector2(70, 70))
+		_set_touch_rect(_jump_btn, Vector2(-120, -140), Vector2(100, 100))
+		_set_touch_rect(_run_btn, Vector2(-240, -150), Vector2(80, 80))
 	_touch_driving = d
 
-# FIX-17: the input now comes from the move ZONE, not the base. On
-# press the base jumps to where the thumb landed (floating joystick),
-# so a touch anywhere in the zone starts a drag in any direction.
-func _on_joystick_input(event: InputEvent) -> void:
-	var m := _joy_metrics()
-	var base_px: float = m[0]
-	var radius: float = m[1]
-	var knob_px: float = m[2]
-	var knob_home := Vector2(base_px - knob_px, base_px - knob_px) * 0.5
-	if event is InputEventScreenTouch:
-		var st := event as InputEventScreenTouch
-		if st.pressed:
-			# Base appears at the thumb, clamped so the whole circle
-			# stays inside the zone (and therefore on screen).
-			var local: Vector2 = _joy_zone.get_global_transform_with_canvas().affine_inverse() * st.position
-			var centre := Vector2(
-				clampf(local.x, base_px * 0.5, 576.0 - base_px * 0.5),
-				clampf(local.y, base_px * 0.5, 432.0 - base_px * 0.5))
-			_joystick_base.position = centre - Vector2(base_px, base_px) * 0.5
-			_joy_active = true
-			_joy_touch_index = st.index
-		elif st.index == _joy_touch_index:
-			_joy_active = false
-			_joy_touch_index = -1
-			Game.touch_move = Vector2.ZERO
-			Game.touch_steer = 0.0
-			_joystick_knob.position = knob_home
-			_apply_joystick_size()
-	elif event is InputEventScreenDrag and _joy_active:
-		var sd := event as InputEventScreenDrag
-		if sd.index != _joy_touch_index:
-			return
-		# FIX-12: use the drag event's own position. get_local_mouse_position()
-		# follows the mouse, which a touch-only phone never moves, so the
-		# knob math was reading a stale (0,0) on real devices.
-		var local: Vector2 = _joy_zone.get_global_transform_with_canvas().affine_inverse() * sd.position
-		var centre: Vector2 = _joystick_base.position + Vector2(base_px, base_px) * 0.5
-		var clamped := (local - centre).limit_length(radius)
-		_joystick_knob.position = knob_home + clamped
-		var v := clamped / radius
-		Game.touch_move = Vector2(v.x, v.y)
-		Game.touch_steer = v.x
-	elif event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				var local: Vector2 = _joy_zone.get_global_transform_with_canvas().affine_inverse() * mb.position
-				var centre := Vector2(
-					clampf(local.x, base_px * 0.5, 576.0 - base_px * 0.5),
-					clampf(local.y, base_px * 0.5, 432.0 - base_px * 0.5))
-				_joystick_base.position = centre - Vector2(base_px, base_px) * 0.5
-			_joy_active = mb.pressed
-			if not mb.pressed:
-				Game.touch_move = Vector2.ZERO
-				Game.touch_steer = 0.0
-				_joystick_knob.position = knob_home
-				_apply_joystick_size()
-	elif event is InputEventMouseMotion and _joy_active:
-		var local2: Vector2 = _joy_zone.get_local_mouse_position()
-		var centre2: Vector2 = _joystick_base.position + Vector2(base_px, base_px) * 0.5
-		var clamped2 := (local2 - centre2).limit_length(radius)
-		_joystick_knob.position = knob_home + clamped2
-		var v2 := clamped2 / radius
-		Game.touch_move = Vector2(v2.x, v2.y)
-		Game.touch_steer = v2.x
-
 # ---------------- HUD update (10 Hz) ----------------
+
+# FIX-20: the UI CanvasLayer runs with process_mode ALWAYS (set in
+# Main), so this _input still fires while the tree is paused — that
+# is how ESC / P resumes from the pause menu, since Main itself is
+# paused and never sees _unhandled_input then.
+func _input(event: InputEvent) -> void:
+	if Game.state == Game.State.PAUSED and event.is_action_pressed("pause"):
+		main_ref.resume_game()
 
 func _process(delta: float) -> void:
 	if Game.state != Game.State.PLAYING or main_ref == null:
@@ -861,11 +756,11 @@ func _process(delta: float) -> void:
 	if Settings.steering_mode != _touch_steering or Settings.controls_side != _touch_side:
 		_apply_controls_side()
 		_layout_touch()
-	# FIX-19: the E button is the interact/exit key — it only appears
-	# when entry is actually allowed (at the driver door, vehicle
-	# stopped) or while seated (exit). Near the vehicle on the wrong
-	# side it stays hidden; the prompt explains why.
-	_act_btn.visible = Game.control_mode == Game.ControlMode.IN_VEHICLE or main_ref.entry_allowed
+	# FIX-20: the E button is the interact/exit key — it only appears
+	# when an interaction is actually available (vehicle driver door,
+	# or a building door in range) or while seated (exit). Near the
+	# vehicle on the wrong side it stays hidden; the prompt explains why.
+	_act_btn.visible = Game.control_mode == Game.ControlMode.IN_VEHICLE or main_ref.interaction_available
 	_light_btn.modulate = Color(1.0, 0.9, 0.4) if main_ref.vehicle.headlights_on else Color(1, 1, 1, 0.7)
 	_hud_timer += delta
 	if _hud_timer < 0.1:
@@ -880,17 +775,20 @@ func _process(delta: float) -> void:
 		_speed_label.visible = true
 	else:
 		_speed_label.visible = false
-	# FIX-19: the prompt comes from Main's entry state machine —
-	# ENTER VEHICLE only at the driver door, MOVE TO DRIVER SIDE from
-	# the wrong side, nothing when far away.
+	# FIX-20: the prompt comes from Main's unified interaction state
+	# machine — ENTER VEHICLE only at the driver door, MOVE TO DRIVER
+	# SIDE from the wrong side, OPEN/CLOSE DOOR at a building door,
+	# nothing when far away.
 	if Game.control_mode == Game.ControlMode.IN_VEHICLE:
 		_prompt_label.text = "E — Exit vehicle"
 	elif Game.control_mode == Game.ControlMode.ENTERING_VEHICLE:
 		_prompt_label.text = "Getting in…"
 	elif Game.control_mode == Game.ControlMode.EXITING_VEHICLE:
 		_prompt_label.text = "Getting out…"
-	elif main_ref.entry_prompt != "":
-		_prompt_label.text = main_ref.entry_prompt
+	elif Game.control_mode == Game.ControlMode.INTERACTING:
+		_prompt_label.text = "Opening…"
+	elif main_ref.interaction_prompt != "":
+		_prompt_label.text = main_ref.interaction_prompt
 	else:
 		_prompt_label.text = "Walk to the Mule — then press E to drive"
 	_minimap.queue_redraw()

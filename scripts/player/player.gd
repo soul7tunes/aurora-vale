@@ -8,15 +8,27 @@ extends CharacterBody3D
 # jump 7.5 m/s with gravity 22 -> jump height 1.28 m, which just clears
 # the 1.25 m window sill.
 
-const WALK_SPEED := 4.0
-const RUN_SPEED := 7.0
+const WALK_SPEED := 2.5
+const JOG_SPEED := 4.5
+const SPRINT_SPEED := 7.0
 const JUMP_VELOCITY := 7.5
 const GRAVITY := 22.0
+
+# FIX-20 animation state machine (spec §3). The character is still a
+# procedural placeholder rig (no real animation assets yet), so these
+# states drive the code-swung limbs below — they are NOT finished
+# character animation. When real assets arrive, plug an
+# AnimationPlayer into _play_anim_state(): the state names and the
+# transitions are the integration point, and nothing else in the
+# controller needs to change to use them.
+enum AnimState { IDLE, WALK, JOG, SPRINT, JUMP_START, FALLING, LANDING, ENTER_VEHICLE, EXIT_VEHICLE, INTERACT }
 
 var yaw: float = 0.0
 var walk_phase: float = 0.0
 var is_moving: bool = false
 var is_running: bool = false
+var anim_state: int = AnimState.IDLE
+var speed_band: float = 0.0
 
 var _arm_l: Node3D
 var _arm_r: Node3D
@@ -24,6 +36,11 @@ var _leg_l: Node3D
 var _leg_r: Node3D
 var _body: Node3D
 var _camera_yaw: float = 0.0
+var _was_airborne: bool = false
+var _land_timer: float = 0.0
+
+func anim_state_name() -> String:
+	return AnimState.keys()[anim_state]
 
 func _ready() -> void:
 	_build_body()
@@ -104,24 +121,50 @@ func set_camera_yaw(y: float) -> void:
 	_camera_yaw = y
 
 func _physics_process(delta: float) -> void:
-	# FIX-19: movement only in ON_FOOT. While entering/exiting the
-	# vehicle Main moves the player directly (smooth transition), and
-	# while driving the player is hidden and seated — so skip
-	# move_and_slide here or it would fight the transition.
-	if Game.state != Game.State.PLAYING or Game.control_mode != Game.ControlMode.ON_FOOT:
+	# FIX-19: movement only in ON_FOOT (and FIX-20 INTERACTING — the
+	# player keeps walking while a door swings open). While
+	# entering/exiting the vehicle Main moves the player directly
+	# (smooth transition), and while driving the player is hidden and
+	# seated — so skip move_and_slide here or it would fight the
+	# transition.
+	if Game.state != Game.State.PLAYING or (Game.control_mode != Game.ControlMode.ON_FOOT and Game.control_mode != Game.ControlMode.INTERACTING):
 		velocity = Vector3.ZERO
-		_animate_idle(delta)
+		_update_anim_state(delta)
+		_animate(delta)
 		return
+	# FIX-20 movement model (spec §2): a normalized input vector,
+	# converted to a camera-relative world direction on the ground
+	# plane. Input.get_vector() already normalizes diagonals, and the
+	# touch joystick clamps its output to length 1, so diagonal
+	# movement is never faster than straight movement.
+	#   move_dir = camera_right * input.x + camera_forward * input.y
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var joy_mag := 0.0
 	if Game.touch_move.length() > 0.05:
 		input_dir = Game.touch_move
+		joy_mag = Game.touch_move.length()
 	var cam_basis := Basis(Vector3.UP, _camera_yaw)
 	var dir: Vector3 = (cam_basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-	is_running = Input.is_action_pressed("sprint") or Game.touch_run or Game.touch_move.length() > 0.92
-	var speed := RUN_SPEED if is_running else WALK_SPEED
+	# FIX-20 three speeds with variable input strength. A gentle
+	# joystick push walks (2.5), a medium push jogs (4.5), a full push
+	# sprints (7.0). The RUN button / Shift always sprints. Keyboard
+	# W is a jog; Shift is a sprint.
+	var sprint_held := Input.is_action_pressed("sprint") or Game.touch_run
+	var speed := 0.0
+	if joy_mag > 0.05:
+		if sprint_held or joy_mag >= 0.9:
+			speed = SPRINT_SPEED
+		elif joy_mag >= 0.4:
+			speed = JOG_SPEED
+		else:
+			speed = WALK_SPEED
+	elif input_dir.length() > 0.05:
+		speed = SPRINT_SPEED if sprint_held else JOG_SPEED
+	is_running = speed >= SPRINT_SPEED
+	speed_band = speed
 	var input_active := dir.length() > 0.1
-	# FIX-19: smooth acceleration and deceleration (was an instant
-	# velocity set, which felt twitchy and stopped dead).
+	# Acceleration and deceleration instead of an instant velocity
+	# set (spec §2): velocity moves toward the target at accel*delta.
 	var target_vx := dir.x * speed if input_active else 0.0
 	var target_vz := dir.z * speed if input_active else 0.0
 	var accel := 30.0 if input_active else 40.0
@@ -139,25 +182,79 @@ func _physics_process(delta: float) -> void:
 		Game.touch_jump = false
 	rotation.y = yaw
 	move_and_slide()
+	_update_anim_state(delta)
 	_animate(delta)
 
-func _animate(delta: float) -> void:
-	if is_moving and is_on_floor():
-		walk_phase += delta * (9.0 if is_running else 6.0)
-		var swing: float = 0.65 if is_running else 0.45
-		var s := sin(walk_phase)
-		_leg_l.rotation.x = s * swing
-		_leg_r.rotation.x = -s * swing
-		_arm_l.rotation.x = -s * swing * 0.8
-		_arm_r.rotation.x = s * swing * 0.8
-		_body.position.y = absf(cos(walk_phase)) * 0.05
-	elif not is_on_floor():
-		_leg_l.rotation.x = 0.4
-		_leg_r.rotation.x = -0.3
-		_arm_l.rotation.x = -0.6
-		_arm_r.rotation.x = -0.6
+# FIX-20: the animation state follows the real speed and state, so
+# the state machine and the movement never disagree. Landing is a
+# short timed state after touching down from a fall.
+func _update_anim_state(delta: float) -> void:
+	if Game.control_mode == Game.ControlMode.ENTERING_VEHICLE:
+		anim_state = AnimState.ENTER_VEHICLE
+		return
+	if Game.control_mode == Game.ControlMode.EXITING_VEHICLE:
+		anim_state = AnimState.EXIT_VEHICLE
+		return
+	if Game.control_mode == Game.ControlMode.INTERACTING:
+		anim_state = AnimState.INTERACT
+		return
+	var airborne := not is_on_floor()
+	if airborne:
+		_was_airborne = true
+		anim_state = AnimState.JUMP_START if velocity.y > 0.5 else AnimState.FALLING
+		return
+	if _was_airborne:
+		_was_airborne = false
+		_land_timer = 0.25
+	if _land_timer > 0.0:
+		_land_timer -= delta
+		anim_state = AnimState.LANDING
+		return
+	var sp := Vector2(velocity.x, velocity.z).length()
+	if sp < 0.5:
+		anim_state = AnimState.IDLE
+	elif sp < 3.2:
+		anim_state = AnimState.WALK
+	elif sp < 5.8:
+		anim_state = AnimState.JOG
 	else:
-		_animate_idle(delta)
+		anim_state = AnimState.SPRINT
+
+func _animate(delta: float) -> void:
+	# The procedural rig is driven by anim_state; a real
+	# AnimationPlayer would switch clips on the same states.
+	match anim_state:
+		AnimState.WALK:
+			_swing_cycle(delta, 6.0, 0.45)
+		AnimState.JOG:
+			_swing_cycle(delta, 8.0, 0.55)
+		AnimState.SPRINT:
+			_swing_cycle(delta, 10.0, 0.7)
+		AnimState.JUMP_START, AnimState.FALLING:
+			_leg_l.rotation.x = 0.4
+			_leg_r.rotation.x = -0.3
+			_arm_l.rotation.x = -0.6
+			_arm_r.rotation.x = -0.6
+		AnimState.LANDING:
+			_leg_l.rotation.x = lerpf(_leg_l.rotation.x, 0.5, 1.0 - exp(-10.0 * delta))
+			_leg_r.rotation.x = lerpf(_leg_r.rotation.x, -0.5, 1.0 - exp(-10.0 * delta))
+			_arm_l.rotation.x = lerpf(_arm_l.rotation.x, 0.3, 1.0 - exp(-10.0 * delta))
+			_arm_r.rotation.x = lerpf(_arm_r.rotation.x, 0.3, 1.0 - exp(-10.0 * delta))
+			_body.position.y = lerpf(_body.position.y, -0.08, 1.0 - exp(-10.0 * delta))
+		AnimState.ENTER_VEHICLE, AnimState.EXIT_VEHICLE, AnimState.INTERACT:
+			# Transitions are driven by Main; hold a neutral pose.
+			_animate_idle(delta)
+		_:
+			_animate_idle(delta)
+
+func _swing_cycle(delta: float, rate: float, swing: float) -> void:
+	walk_phase += delta * rate
+	var s := sin(walk_phase)
+	_leg_l.rotation.x = s * swing
+	_leg_r.rotation.x = -s * swing
+	_arm_l.rotation.x = -s * swing * 0.8
+	_arm_r.rotation.x = s * swing * 0.8
+	_body.position.y = absf(cos(walk_phase)) * 0.05
 
 func _animate_idle(delta: float) -> void:
 	var t := walk_phase
