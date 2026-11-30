@@ -49,11 +49,14 @@ var _light_btn: Button
 var _act_btn: Button
 var _jump_btn: Button
 var _run_btn: Button
+var _crouch_btn: Button
+var _recenter_btn: Button
 var _steer_l_btn: Button
 var _steer_r_btn: Button
 var _touch_driving: bool = false
 var _touch_steering: int = -1
 var _touch_side: int = -1
+var _last_vp_size: Vector2 = Vector2.ZERO
 
 func setup(main_node: AuroraMain) -> void:
 	main_ref = main_node
@@ -260,12 +263,15 @@ func _build_hud() -> void:
 	_minimap.size = Vector2(150, 150)
 	hud.add_child(_minimap)
 	# Speedometer (bottom-right, above the pedal cluster; driving only).
+	# FIX-21: moved up with a real right margin (the old rect ended
+	# at -20 px and the text clipped at the screen edge in the
+	# driving screenshot) and a smaller font.
 	_speed_label = Label.new()
 	_speed_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_speed_label.position = Vector2(-260, -296)
-	_speed_label.size = Vector2(240, 48)
+	_speed_label.position = Vector2(-312, -340)
+	_speed_label.size = Vector2(280, 44)
 	_speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_speed_label.add_theme_font_size_override("font_size", 32)
+	_speed_label.add_theme_font_size_override("font_size", 28)
 	_speed_label.add_theme_color_override("font_color", Color.WHITE)
 	_speed_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	_speed_label.add_theme_constant_override("shadow_offset_x", 2)
@@ -511,6 +517,25 @@ func _build_settings() -> void:
 	_add_slider_row(vb, "Camera sensitivity", (Settings.camera_sensitivity - 0.5) / 1.5, func(v: float) -> void:
 		Settings.camera_sensitivity = 0.5 + v * 1.5
 		Settings.save_settings())
+	# FIX-21: camera follow distance (4.0-6.5 m, default 5.0) and
+	# crouch behaviour (toggle default, hold optional).
+	_add_slider_row(vb, "Camera distance", (Settings.camera_distance - 4.0) / 2.5, func(v: float) -> void:
+		Settings.camera_distance = 4.0 + v * 2.5
+		Settings.save_settings())
+	var crouch_row := HBoxContainer.new()
+	var crouch_label := Label.new()
+	crouch_label.text = "Crouch"
+	crouch_label.add_theme_color_override("font_color", Color.WHITE)
+	crouch_row.add_child(crouch_label)
+	var crouch_opt := OptionButton.new()
+	crouch_opt.add_item("Toggle (press once)", 0)
+	crouch_opt.add_item("Hold", 1)
+	crouch_opt.selected = Settings.crouch_mode
+	crouch_opt.item_selected.connect(func(idx: int) -> void:
+		Settings.crouch_mode = idx
+		Settings.save_settings())
+	crouch_row.add_child(crouch_opt)
+	vb.add_child(crouch_row)
 	var rm := CheckButton.new()
 	rm.text = "Reduce motion (no FOV kick / shake)"
 	rm.button_pressed = Game.reduce_motion
@@ -580,14 +605,17 @@ func _build_touch() -> void:
 	_touch_controls.setup(main_ref, main_ref.rig)
 	touch_ui.add_child(_touch_controls)
 	# FIX-17 steer buttons (driving, Buttons mode): hold to steer.
-	# Thumb-zone position: bottom corner of the move side, big targets.
-	_steer_l_btn = _touch_button("◀", Vector2(26, -140), Vector2(90, 80), true)
-	_steer_l_btn.add_theme_font_size_override("font_size", 28)
+	# FIX-21: bigger and visibly separate — the old 90x80 pair had
+	# only a 10 px gap and sat on the joystick square, which the
+	# user's driving screenshot shows clearly. Now 110x100 with a
+	# 24 px gap, bottom corner of the move side.
+	_steer_l_btn = _touch_button("◀", Vector2(26, -160), Vector2(110, 100), true)
+	_steer_l_btn.add_theme_font_size_override("font_size", 32)
 	_steer_l_btn.button_down.connect(func() -> void: Game.touch_steer = -1.0)
 	_steer_l_btn.button_up.connect(func() -> void: Game.touch_steer = 0.0)
 	touch_ui.add_child(_steer_l_btn)
-	_steer_r_btn = _touch_button("▶", Vector2(126, -140), Vector2(90, 80), true)
-	_steer_r_btn.add_theme_font_size_override("font_size", 28)
+	_steer_r_btn = _touch_button("▶", Vector2(160, -160), Vector2(110, 100), true)
+	_steer_r_btn.add_theme_font_size_override("font_size", 32)
 	_steer_r_btn.button_down.connect(func() -> void: Game.touch_steer = 1.0)
 	_steer_r_btn.button_up.connect(func() -> void: Game.touch_steer = 0.0)
 	touch_ui.add_child(_steer_r_btn)
@@ -597,7 +625,14 @@ func _build_touch() -> void:
 	# it. Driving: big gold GAS bottom-right, BRAKE + REV left of
 	# it, LIGHT small and out of the way, EXIT above GAS — big and
 	# easy to tap. JUMP is hidden while driving (no vehicle jump).
-	_gas_btn = _touch_button("GAS", Vector2(-130, -140), Vector2(110, 110), false, GOLD)
+	# FIX-21: wider gaps between the pedals, and every button sized
+	# to fit its real minimum width — the stylebox adds 20 px content
+	# margin per side, so "BRAKE"/"LIGHT"/"CROUCH" need ~97/97/108 px
+	# and anything narrower silently expands (the FIX-21 run caught
+	# BRAKE at 97 px, not 90). Pedal row (action side, right):
+	# GAS -140..-30, BRAKE -280..-170, REV -400..-310, LIGHT
+	# -520..-420 — 30/30/20 px gaps.
+	_gas_btn = _touch_button("GAS", Vector2(-140, -150), Vector2(110, 110), false, GOLD)
 	_gas_btn.add_theme_font_size_override("font_size", 24)
 	_gas_btn.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
 	_gas_btn.button_up.connect(func() -> void: Game.touch_throttle = 0.0)
@@ -606,38 +641,53 @@ func _build_touch() -> void:
 	# Hold it to go back at full speed (same top speed as forward);
 	# it also brakes forward motion. FIX-19 adds a real BRAKE button
 	# back beside it (the spec asks for both).
-	_rev_btn = _touch_button("REV", Vector2(-340, -130), Vector2(80, 70))
+	_rev_btn = _touch_button("REV", Vector2(-400, -140), Vector2(90, 80))
 	_rev_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
 	_rev_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
 	touch_ui.add_child(_rev_btn)
-	_brake_btn = _touch_button("BRAKE", Vector2(-250, -130), Vector2(80, 70))
+	_brake_btn = _touch_button("BRAKE", Vector2(-280, -140), Vector2(110, 80))
 	_brake_btn.button_down.connect(func() -> void: Game.touch_brake = 1.0)
 	_brake_btn.button_up.connect(func() -> void: Game.touch_brake = 0.0)
 	touch_ui.add_child(_brake_btn)
 	# LIGHT: toggles the Mule's headlights (SpotLight3D beams, range
 	# 28 m). Keyboard L does the same; the button is the touch route.
-	_light_btn = _touch_button("LIGHT", Vector2(-430, -120), Vector2(70, 60))
+	_light_btn = _touch_button("LIGHT", Vector2(-520, -130), Vector2(100, 60))
 	_light_btn.pressed.connect(func() -> void:
 		main_ref.vehicle.set_headlights(not main_ref.vehicle.headlights_on))
 	touch_ui.add_child(_light_btn)
+	# FIX-21 CROUCH: C on keyboard, this button on touch. The button
+	# sets both the toggle pulse and the held state — the player
+	# reads whichever its crouch mode uses.
+	_crouch_btn = _touch_button("CROUCH", Vector2(-250, -260), Vector2(110, 80))
+	_crouch_btn.button_down.connect(func() -> void:
+		Game.touch_crouch_toggle = true
+		Game.touch_crouch_held = true)
+	_crouch_btn.button_up.connect(func() -> void: Game.touch_crouch_held = false)
+	touch_ui.add_child(_crouch_btn)
+	# FIX-21 RECENTER: returns the camera behind the character /
+	# vehicle (V on keyboard). One button for both modes; the layout
+	# re-positions it per mode below.
+	_recenter_btn = _touch_button("CAM", Vector2(-360, -250), Vector2(80, 60))
+	_recenter_btn.button_down.connect(func() -> void: Game.touch_recenter = true)
+	touch_ui.add_child(_recenter_btn)
 	# FIX-20: Interact/Exit fires on button_down (press), not on
 	# release — the old `pressed` made EXIT feel dead when the
 	# vehicle was still rolling or the tap was quick.
-	_act_btn = _touch_button("E", Vector2(-120, -260), Vector2(90, 90))
+	_act_btn = _touch_button("E", Vector2(-130, -270), Vector2(90, 90))
 	_act_btn.add_theme_font_size_override("font_size", 28)
 	_act_btn.button_down.connect(func() -> void: Game.touch_interact = true)
 	touch_ui.add_child(_act_btn)
-	_jump_btn = _touch_button("JUMP", Vector2(-120, -140), Vector2(100, 100))
+	_jump_btn = _touch_button("JUMP", Vector2(-130, -150), Vector2(100, 100))
 	_jump_btn.button_down.connect(func() -> void: Game.touch_jump = true)
 	touch_ui.add_child(_jump_btn)
-	_run_btn = _touch_button("RUN", Vector2(-240, -150), Vector2(80, 80))
+	_run_btn = _touch_button("RUN", Vector2(-250, -160), Vector2(80, 80))
 	_run_btn.button_down.connect(func() -> void: Game.touch_run = true)
 	_run_btn.button_up.connect(func() -> void: Game.touch_run = false)
 	touch_ui.add_child(_run_btn)
 	# The touch system must not claim a touch that starts on a
 	# button, the HUD pause button, or the minimap — those keep
 	# their own input. Everything else is joystick / camera.
-	_touch_controls.set_blocking_controls([_steer_l_btn, _steer_r_btn, _gas_btn, _rev_btn, _brake_btn, _light_btn, _act_btn, _jump_btn, _run_btn, _pause_btn, _minimap])
+	_touch_controls.set_blocking_controls([_steer_l_btn, _steer_r_btn, _gas_btn, _rev_btn, _brake_btn, _light_btn, _act_btn, _jump_btn, _run_btn, _crouch_btn, _recenter_btn, _pause_btn, _minimap])
 	add_child(touch_ui)
 	_apply_controls_side()
 	_layout_touch()
@@ -713,6 +763,12 @@ func _layout_touch() -> void:
 	_light_btn.visible = d
 	_run_btn.visible = not d
 	_jump_btn.visible = not d
+	_crouch_btn.visible = not d
+	# FIX-21: RECENTER is live in both modes (camera reset behind
+	# the character / vehicle). The joystick visual shows on foot,
+	# or while driving only in joystick-steering mode — in FIX-20
+	# the grey MOVE square sat behind the steer buttons.
+	_recenter_btn.visible = true
 	# FIX-19: while seated the action button is the exit — label it
 	# EXIT so nobody has to guess; on foot it is the interact key.
 	_act_btn.text = "EXIT" if d else "E"
@@ -721,14 +777,19 @@ func _layout_touch() -> void:
 	var joy_mode := Settings.steering_mode == Settings.Steering.JOYSTICK
 	_steer_l_btn.visible = d and not joy_mode
 	_steer_r_btn.visible = d and not joy_mode
+	if _touch_controls != null:
+		_touch_controls.set_joystick_visible(not d or joy_mode)
 	if d:
-		_set_touch_rect(_act_btn, Vector2(-120, -270), Vector2(90, 70))
+		_set_touch_rect(_act_btn, Vector2(-140, -280), Vector2(100, 70))
 		_act_btn.add_theme_font_size_override("font_size", 20)
+		_set_touch_rect(_recenter_btn, Vector2(-270, -250), Vector2(90, 60))
 	else:
-		_set_touch_rect(_act_btn, Vector2(-120, -260), Vector2(90, 90))
+		_set_touch_rect(_act_btn, Vector2(-130, -270), Vector2(90, 90))
 		_act_btn.add_theme_font_size_override("font_size", 28)
-		_set_touch_rect(_jump_btn, Vector2(-120, -140), Vector2(100, 100))
-		_set_touch_rect(_run_btn, Vector2(-240, -150), Vector2(80, 80))
+		_set_touch_rect(_jump_btn, Vector2(-130, -150), Vector2(100, 100))
+		_set_touch_rect(_run_btn, Vector2(-250, -160), Vector2(80, 80))
+		_set_touch_rect(_crouch_btn, Vector2(-250, -260), Vector2(110, 80))
+		_set_touch_rect(_recenter_btn, Vector2(-360, -250), Vector2(80, 60))
 	_touch_driving = d
 
 # ---------------- HUD update (10 Hz) ----------------
@@ -742,6 +803,16 @@ func _input(event: InputEvent) -> void:
 		main_ref.resume_game()
 
 func _process(delta: float) -> void:
+	# FIX-21 responsive layout: the joystick home is an absolute
+	# position (viewport-derived), unlike the anchor-based buttons —
+	# so a viewport resize (orientation change, split-screen, window
+	# resize) must re-lay it out, or the joystick stays stranded at
+	# the old screen size.
+	var vp := get_viewport().get_visible_rect().size
+	if vp != _last_vp_size:
+		_last_vp_size = vp
+		if _touch_controls != null:
+			_touch_controls.apply_layout()
 	if Game.state != Game.State.PLAYING or main_ref == null:
 		return
 	# FIX-15: re-layout the touch buttons the moment the driving state
@@ -762,6 +833,8 @@ func _process(delta: float) -> void:
 	# vehicle on the wrong side it stays hidden; the prompt explains why.
 	_act_btn.visible = Game.control_mode == Game.ControlMode.IN_VEHICLE or main_ref.interaction_available
 	_light_btn.modulate = Color(1.0, 0.9, 0.4) if main_ref.vehicle.headlights_on else Color(1, 1, 1, 0.7)
+	# FIX-21: the CROUCH button glows while crouched (toggle feedback).
+	_crouch_btn.modulate = Color(1.0, 0.9, 0.4) if main_ref.player.crouched else Color(1, 1, 1, 1)
 	_hud_timer += delta
 	if _hud_timer < 0.1:
 		return

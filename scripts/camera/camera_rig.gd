@@ -3,12 +3,32 @@ extends Node3D
 # Smooth follow rig: SpringArm3D for collision, damped position + yaw/pitch,
 # speed-based FOV kick (70 -> 82), mouse orbit, no snapping. One rig serves
 # both on-foot (close) and driving (far) modes with a damped blend.
+#
+# FIX-21 camera overhaul (user screenshots 30 Nov 2026): the old framing
+# was almost top-down — on-foot focus was target+2.2 m (ABOVE the 1.8 m
+# character's head), distance 6.5 m, pitch -0.32, so the camera sat ~4.2 m
+# up and 6.2 m back looking down at head height; driving was worse
+# (9.5 m + 3.2 m focus = ~6.2 m up). New framing: on-foot distance 5.0 m
+# (Settings.camera_distance, 4.0-6.5), focus at waist/chest height 1.2 m
+# (0.9 m crouched), pitch -0.20 — camera ~2.2 m above ground, 5 m back,
+# looking nearly level, character in the lower-middle of the frame.
+# Driving: 8.0 m + 1.6 m focus. Pitch clamped to a comfortable
+# third-person range (-0.85..0.35). Recenter returns the view behind
+# the character / vehicle.
 
 var target: Node3D = null
 var yaw: float = 0.0
-var pitch: float = -0.32
+var pitch: float = -0.20
 var driving: bool = false
 var menu_orbit: bool = false
+
+const DEFAULT_PITCH := -0.20
+const PITCH_MIN := -0.85
+const PITCH_MAX := 0.35
+const ON_FOOT_FOCUS := 1.2
+const CROUCH_FOCUS := 0.9
+const DRIVING_FOCUS := 1.6
+const DRIVING_DIST := 8.0
 
 var _spring: SpringArm3D
 var _camera: Camera3D
@@ -34,8 +54,38 @@ func get_camera() -> Camera3D:
 
 func add_look(delta_yaw: float, delta_pitch: float) -> void:
 	yaw -= delta_yaw
-	pitch = clampf(pitch - delta_pitch, -1.2, 0.6)
+	pitch = clampf(pitch - delta_pitch, PITCH_MIN, PITCH_MAX)
 	_time_since_look = 0.0
+
+# FIX-21: recenter the view behind the current target — behind the
+# character's facing on foot, behind the vehicle's forward while
+# driving — and back to the default pitch. The yaw/pitch targets are
+# eased by the damping in _process, so the view swings smoothly
+# instead of snapping.
+func recenter() -> void:
+	if target == null:
+		return
+	if driving and target is VehicleBody3D:
+		var fwd := (target as VehicleBody3D).global_transform.basis.z
+		yaw = atan2(-fwd.x, -fwd.z)
+	elif target is Player:
+		# Camera behind the character: rig yaw = facing yaw + PI
+		# (the spring sits on the rig's +Z, the camera looks along
+		# -Z — same +PI convention as the chase follow below).
+		yaw = (target as Player).yaw + PI
+	pitch = DEFAULT_PITCH
+	_time_since_look = 0.0
+
+# FIX-21: the spring's actual length after collision — the harness
+# uses it to prove the camera shortens instead of clipping through
+# a wall (hit length < desired length when backed against one).
+func get_spring_hit_length() -> float:
+	return _spring.get_hit_length()
+
+func desired_distance() -> float:
+	if driving:
+		return DRIVING_DIST
+	return clampf(Settings.camera_distance, 4.0, 6.5)
 
 func _process(delta: float) -> void:
 	if menu_orbit:
@@ -47,8 +97,6 @@ func _process(delta: float) -> void:
 		return
 	if target == null:
 		return
-	var desired_len := 9.5 if driving else 6.5
-	var desired_height := 3.2 if driving else 2.2
 	var k := 1.0 - exp(-6.0 * delta)
 	# FIX-12 chase camera: while driving, the view eases around to face
 	# the direction the vehicle is actually travelling, so a turn swings
@@ -72,11 +120,17 @@ func _process(delta: float) -> void:
 				var ptarget_yaw := atan2(-pv.x, -pv.z)
 				yaw = lerp_angle(yaw, ptarget_yaw, 1.0 - exp(-0.8 * delta))
 	# Follow position with damping; look direction from yaw/pitch.
-	var focus: Vector3 = target.global_position + Vector3(0, desired_height, 0)
+	# FIX-21 framing: on-foot focus at waist/chest height (1.2 m,
+	# 0.9 m crouched), driving focus at 1.6 m; distances from
+	# desired_distance() (5.0 m on foot, 8.0 m driving).
+	var focus_height := DRIVING_FOCUS if driving else ON_FOOT_FOCUS
+	if not driving and target is Player and (target as Player).crouched:
+		focus_height = CROUCH_FOCUS
+	var focus: Vector3 = target.global_position + Vector3(0, focus_height, 0)
 	global_position = global_position.lerp(focus, k)
 	rotation.y = lerp_angle(rotation.y, yaw, k)
 	rotation.x = lerpf(rotation.x, 0.0, k)
-	_spring.spring_length = lerpf(_spring.spring_length, desired_len, 1.0 - exp(-4.0 * delta))
+	_spring.spring_length = lerpf(_spring.spring_length, desired_distance(), 1.0 - exp(-4.0 * delta))
 	_spring.rotation.x = lerpf(_spring.rotation.x, pitch, 1.0 - exp(-8.0 * delta))
 	# FOV kick with speed (disabled by Reduce Motion).
 	var target_fov := _base_fov
@@ -94,6 +148,6 @@ func _process(delta: float) -> void:
 func snap_to_target() -> void:
 	if target == null:
 		return
-	global_position = target.global_position + Vector3(0, 3.0, 0)
+	global_position = target.global_position + Vector3(0, ON_FOOT_FOCUS, 0)
 	rotation.y = yaw
-	_spring.spring_length = 9.5 if driving else 6.5
+	_spring.spring_length = desired_distance()

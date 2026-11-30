@@ -11,8 +11,11 @@ extends CharacterBody3D
 const WALK_SPEED := 2.5
 const JOG_SPEED := 4.5
 const SPRINT_SPEED := 7.0
+const CROUCH_SPEED := 1.6
 const JUMP_VELOCITY := 7.5
 const GRAVITY := 22.0
+const STAND_HEIGHT := 1.8
+const CROUCH_HEIGHT := 1.2
 
 # FIX-20 animation state machine (spec §3). The character is still a
 # procedural placeholder rig (no real animation assets yet), so these
@@ -21,7 +24,7 @@ const GRAVITY := 22.0
 # AnimationPlayer into _play_anim_state(): the state names and the
 # transitions are the integration point, and nothing else in the
 # controller needs to change to use them.
-enum AnimState { IDLE, WALK, JOG, SPRINT, JUMP_START, FALLING, LANDING, ENTER_VEHICLE, EXIT_VEHICLE, INTERACT }
+enum AnimState { IDLE, WALK, JOG, SPRINT, JUMP_START, FALLING, LANDING, ENTER_VEHICLE, EXIT_VEHICLE, INTERACT, CROUCH_IDLE, CROUCH_WALK, STAND_UP }
 
 var yaw: float = 0.0
 var walk_phase: float = 0.0
@@ -29,6 +32,14 @@ var is_moving: bool = false
 var is_running: bool = false
 var anim_state: int = AnimState.IDLE
 var speed_band: float = 0.0
+# FIX-21 crouch: toggle (default) or hold (Settings.crouch_mode).
+# The capsule shrinks to 1.2 m, speed drops to CROUCH_SPEED, the
+# camera focus drops with it (the rig reads `crouched`). Standing up
+# is blocked when something is overhead (_can_stand).
+var crouched: bool = false
+var _stand_timer: float = 0.0
+var _col: CollisionShape3D
+var _cap: CapsuleShape3D
 
 var _arm_l: Node3D
 var _arm_r: Node3D
@@ -69,12 +80,15 @@ func _build_body() -> void:
 	pack_m.roughness = 0.9
 	# Collision capsule: 1.8 m tall, 0.7 m wide — matches the 1.8 m
 	# character (see Scale_and_Dimensions.md). Spans y 0..1.8.
+	# FIX-21: keep refs — crouching shrinks the capsule to 1.2 m.
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.35
-	cap.height = 1.8
+	cap.height = STAND_HEIGHT
 	col.shape = cap
-	col.position.y = 0.9
+	col.position.y = STAND_HEIGHT * 0.5
+	_col = col
+	_cap = cap
 	add_child(col)
 	# Torso.
 	_add_box(_body, Vector3(0.62, 0.62, 0.36), Vector3(0, 1.15, 0), jacket)
@@ -129,9 +143,30 @@ func _physics_process(delta: float) -> void:
 	# transition.
 	if Game.state != Game.State.PLAYING or (Game.control_mode != Game.ControlMode.ON_FOOT and Game.control_mode != Game.ControlMode.INTERACTING):
 		velocity = Vector3.ZERO
+		# A crouch tap outside the on-foot modes must not fire later
+		# when the player exits the vehicle.
+		Game.touch_crouch_toggle = false
 		_update_anim_state(delta)
 		_animate(delta)
 		return
+	# FIX-21 crouch (spec §10). Toggle (default): C / CROUCH button
+	# flips the state. Hold: C / CROUCH held keeps the player down,
+	# releasing stands up. Only on the floor; standing up is refused
+	# when something is overhead (low ceiling), with a toast.
+	if is_on_floor():
+		if Settings.crouch_mode == Settings.CrouchMode.HOLD:
+			var held := Input.is_action_pressed("crouch") or Game.touch_crouch_held
+			if held and not crouched:
+				set_crouched(true)
+			elif not held and crouched:
+				_try_stand_up()
+		else:
+			if Input.is_action_just_pressed("crouch") or Game.touch_crouch_toggle:
+				Game.touch_crouch_toggle = false
+				if crouched:
+					_try_stand_up()
+				else:
+					set_crouched(true)
 	# FIX-20 movement model (spec §2): a normalized input vector,
 	# converted to a camera-relative world direction on the ground
 	# plane. Input.get_vector() already normalizes diagonals, and the
@@ -148,10 +183,13 @@ func _physics_process(delta: float) -> void:
 	# FIX-20 three speeds with variable input strength. A gentle
 	# joystick push walks (2.5), a medium push jogs (4.5), a full push
 	# sprints (7.0). The RUN button / Shift always sprints. Keyboard
-	# W is a jog; Shift is a sprint.
+	# W is a jog; Shift is a sprint. FIX-21: crouched movement is
+	# always the slow crouch speed, whatever the input strength.
 	var sprint_held := Input.is_action_pressed("sprint") or Game.touch_run
 	var speed := 0.0
-	if joy_mag > 0.05:
+	if crouched:
+		speed = CROUCH_SPEED
+	elif joy_mag > 0.05:
 		if sprint_held or joy_mag >= 0.9:
 			speed = SPRINT_SPEED
 		elif joy_mag >= 0.4:
@@ -177,13 +215,47 @@ func _physics_process(delta: float) -> void:
 	is_moving = Vector2(velocity.x, velocity.z).length() > 0.5
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
-	elif Input.is_action_just_pressed("jump") or Game.touch_jump:
+	elif (Input.is_action_just_pressed("jump") or Game.touch_jump) and not crouched:
 		velocity.y = JUMP_VELOCITY
+		Game.touch_jump = false
+	elif crouched:
+		# A jump tapped while crouched must not fire on stand-up.
 		Game.touch_jump = false
 	rotation.y = yaw
 	move_and_slide()
 	_update_anim_state(delta)
 	_animate(delta)
+
+func set_crouched(v: bool) -> void:
+	if crouched == v:
+		return
+	crouched = v
+	if _cap != null:
+		_cap.height = CROUCH_HEIGHT if v else STAND_HEIGHT
+	if _col != null:
+		_col.position.y = (CROUCH_HEIGHT if v else STAND_HEIGHT) * 0.5
+
+func _try_stand_up() -> void:
+	if _can_stand():
+		set_crouched(false)
+		_stand_timer = 0.3
+	else:
+		Game.toast("No room to stand up.", "warning")
+
+# Would the full standing capsule fit here? A sphere/capsule query
+# above the player — a low ceiling, a vehicle roof or a branch
+# overhead blocks standing up.
+func _can_stand() -> bool:
+	var space := get_world_3d().direct_space_state
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.35
+	shape.height = STAND_HEIGHT
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis(), global_position + Vector3(0, STAND_HEIGHT * 0.5, 0))
+	query.collision_mask = 1
+	query.exclude = [get_rid()]
+	return space.intersect_shape(query, 4).is_empty()
 
 # FIX-20: the animation state follows the real speed and state, so
 # the state machine and the movement never disagree. Landing is a
@@ -210,7 +282,16 @@ func _update_anim_state(delta: float) -> void:
 		_land_timer -= delta
 		anim_state = AnimState.LANDING
 		return
+	# FIX-21 crouch states (spec §10): STAND_UP is a short timed
+	# state after standing, like LANDING after a fall.
+	if _stand_timer > 0.0:
+		_stand_timer -= delta
+		anim_state = AnimState.STAND_UP
+		return
 	var sp := Vector2(velocity.x, velocity.z).length()
+	if crouched:
+		anim_state = AnimState.CROUCH_WALK if sp >= 0.5 else AnimState.CROUCH_IDLE
+		return
 	if sp < 0.5:
 		anim_state = AnimState.IDLE
 	elif sp < 3.2:
@@ -230,6 +311,22 @@ func _animate(delta: float) -> void:
 			_swing_cycle(delta, 8.0, 0.55)
 		AnimState.SPRINT:
 			_swing_cycle(delta, 10.0, 0.7)
+		AnimState.CROUCH_WALK:
+			# Slow, low crouch shuffle — body dropped 0.3 m. The
+			# swing cycle's bob is absolute, so re-apply the drop
+			# after it (otherwise the bob would pop the body back up).
+			_swing_cycle(delta, 4.0, 0.3)
+			_body.position.y = -0.3 + absf(cos(walk_phase)) * 0.03
+		AnimState.CROUCH_IDLE:
+			_body.position.y = lerpf(_body.position.y, -0.3, 1.0 - exp(-10.0 * delta))
+			_leg_l.rotation.x = lerpf(_leg_l.rotation.x, 0.5, 1.0 - exp(-8.0 * delta))
+			_leg_r.rotation.x = lerpf(_leg_r.rotation.x, -0.5, 1.0 - exp(-8.0 * delta))
+			_arm_l.rotation.x = lerpf(_arm_l.rotation.x, 0.2, 1.0 - exp(-8.0 * delta))
+			_arm_r.rotation.x = lerpf(_arm_r.rotation.x, 0.2, 1.0 - exp(-8.0 * delta))
+		AnimState.STAND_UP:
+			# Rise back to full height over the timed state.
+			_body.position.y = lerpf(_body.position.y, 0.0, 1.0 - exp(-10.0 * delta))
+			_animate_idle(delta)
 		AnimState.JUMP_START, AnimState.FALLING:
 			_leg_l.rotation.x = 0.4
 			_leg_r.rotation.x = -0.3

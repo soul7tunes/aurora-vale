@@ -38,6 +38,10 @@ var touch_brake: float = 0.0
 var touch_jump: bool = false
 var touch_interact: bool = false
 var touch_run: bool = false
+# FIX-21: crouch (toggle pulse / hold state) + camera recenter pulse.
+var touch_crouch_toggle: bool = false
+var touch_crouch_held: bool = false
+var touch_recenter: bool = false
 
 signal coins_changed(value: int)
 signal state_changed(new_state: int)
@@ -65,6 +69,9 @@ func _setup_input() -> void:
 	_add_key_action("jump", [KEY_SPACE])
 	_add_key_action("sprint", [KEY_SHIFT])
 	_add_key_action("interact", [KEY_E])
+	# FIX-21: crouch (C) and camera recenter (V).
+	_add_key_action("crouch", [KEY_C])
+	_add_key_action("camera_recenter", [KEY_V])
 	_add_key_action("handbrake", [KEY_SPACE])
 	_add_key_action("headlights", [KEY_L])
 	_add_key_action("horn", [KEY_H])
@@ -72,6 +79,7 @@ func _setup_input() -> void:
 	_add_key_action("save_game", [KEY_F5])
 	_add_joypad_action("jump", JOY_BUTTON_A)
 	_add_joypad_action("interact", JOY_BUTTON_X)
+	_add_joypad_action("crouch", JOY_BUTTON_B)
 	_add_joypad_action("handbrake", JOY_BUTTON_A)
 	_add_joypad_action("pause", JOY_BUTTON_START)
 	_add_joypad_action("horn", JOY_BUTTON_DPAD_DOWN)

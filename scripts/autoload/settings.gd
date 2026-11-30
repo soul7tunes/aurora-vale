@@ -6,6 +6,7 @@ enum Quality { LOW, MEDIUM, HIGH, AUTO }
 enum Steering { BUTTONS, JOYSTICK }
 enum ControlsSide { LEFT, RIGHT }
 enum JoySize { SMALL, MEDIUM, LARGE }
+enum CrouchMode { TOGGLE, HOLD }
 
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -24,6 +25,11 @@ var subtitles: bool = true
 var steering_mode: int = Steering.BUTTONS
 var controls_side: int = ControlsSide.LEFT
 var joystick_size: int = JoySize.MEDIUM
+# FIX-21: on-foot follow distance (4.0-6.5 m, default 5.0 — the
+# camera overhaul's framing) and crouch behaviour (toggle default,
+# hold optional).
+var camera_distance: float = 5.0
+var crouch_mode: int = CrouchMode.TOGGLE
 
 var _applied_quality: int = Quality.MEDIUM
 
@@ -90,6 +96,8 @@ func save_settings() -> void:
 	cfg.set_value("controls", "steering_mode", steering_mode)
 	cfg.set_value("controls", "controls_side", controls_side)
 	cfg.set_value("controls", "joystick_size", joystick_size)
+	cfg.set_value("controls", "camera_distance", camera_distance)
+	cfg.set_value("controls", "crouch_mode", crouch_mode)
 	cfg.set_value("accessibility", "font_scale", font_scale)
 	cfg.set_value("accessibility", "subtitles", subtitles)
 	cfg.save(SETTINGS_PATH)
@@ -108,5 +116,7 @@ func load_settings() -> void:
 	steering_mode = int(cfg.get_value("controls", "steering_mode", Steering.BUTTONS))
 	controls_side = int(cfg.get_value("controls", "controls_side", ControlsSide.LEFT))
 	joystick_size = int(cfg.get_value("controls", "joystick_size", JoySize.MEDIUM))
+	camera_distance = clampf(float(cfg.get_value("controls", "camera_distance", 5.0)), 4.0, 6.5)
+	crouch_mode = int(cfg.get_value("controls", "crouch_mode", CrouchMode.TOGGLE))
 	font_scale = float(cfg.get_value("accessibility", "font_scale", 1.0))
 	subtitles = bool(cfg.get_value("accessibility", "subtitles", true))

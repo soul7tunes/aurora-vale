@@ -314,6 +314,10 @@ func _process(delta: float) -> void:
 	if Game.state == Game.State.PLAYING:
 		_handle_enter_exit(delta)
 		_update_rain_follow()
+		# FIX-21: camera recenter — V key or the RECENTER touch button.
+		if Input.is_action_just_pressed("camera_recenter") or Game.touch_recenter:
+			Game.touch_recenter = false
+			rig.recenter()
 	if _selftest:
 		_run_selftest(delta)
 
@@ -419,6 +423,11 @@ func _try_enter_vehicle() -> void:
 		Game.toast("Move to the driver side door.", "info")
 		return
 	Game.set_control_mode(Game.ControlMode.ENTERING_VEHICLE)
+	# FIX-21: hide the door marker the moment entry starts.
+	# _update_interactions() only runs while ON_FOOT, so without
+	# this the gold ring stayed visible at the driver door for the
+	# whole drive (caught on the FIX-21 driving screenshot).
+	vehicle.set_door_marker_visible(false)
 	_transition_from = player.global_position
 	_transition_to = vehicle.seat_global()
 	_transition_yaw_from = player.yaw

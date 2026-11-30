@@ -39,6 +39,7 @@ var _cam_last_pos: Vector2 = Vector2.ZERO
 var _mouse_joy_active: bool = false
 var _joystick_base: Control
 var _joystick_knob: Control
+var _move_label: Label
 var _joy_home: Vector2 = Vector2(150, 570)
 var _joy_radius: float = 56.0
 var _joy_knob_home: Vector2 = Vector2.ZERO
@@ -56,16 +57,30 @@ func _build_joystick_visual() -> void:
 	_joystick_base = Control.new()
 	_joystick_base.name = "JoystickBase"
 	_joystick_base.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var ring := ColorRect.new()
+	# FIX-21: the joystick is CIRCULAR now. FIX-20 drew it with
+	# ColorRects — literal squares (grey box + white box, as the
+	# user's screenshots show). A Panel with a StyleBoxFlat whose
+	# corner radius is half the size renders as a true circle; the
+	# ring is a border-only circle, the knob a solid one. Radii are
+	# re-applied in apply_layout() when the size setting changes.
+	var ring := Panel.new()
 	ring.name = "Ring"
-	ring.color = Color(0, 0, 0, 0.35)
 	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ring_style := StyleBoxFlat.new()
+	ring_style.bg_color = Color(0, 0, 0, 0.35)
+	ring_style.border_color = Color(1, 1, 1, 0.55)
+	ring_style.set_border_width_all(3)
+	ring_style.set_corner_radius_all(70)
+	ring.add_theme_stylebox_override("panel", ring_style)
 	ring.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_joystick_base.add_child(ring)
-	_joystick_knob = ColorRect.new()
+	_joystick_knob = Panel.new()
 	_joystick_knob.name = "Knob"
-	_joystick_knob.color = Color(1, 1, 1, 0.75)
 	_joystick_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var knob_style := StyleBoxFlat.new()
+	knob_style.bg_color = Color(1, 1, 1, 0.75)
+	knob_style.set_corner_radius_all(32)
+	_joystick_knob.add_theme_stylebox_override("panel", knob_style)
 	_joystick_base.add_child(_joystick_knob)
 	var move_label := Label.new()
 	move_label.text = "MOVE"
@@ -73,11 +88,17 @@ func _build_joystick_visual() -> void:
 	move_label.add_theme_font_size_override("font_size", 14)
 	move_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
 	move_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	move_label.position = Vector2(-80, -24)
-	move_label.size = Vector2(160, 20)
 	move_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_move_label = move_label
 	_joystick_base.add_child(move_label)
 	add_child(_joystick_base)
+
+# FIX-21: the joystick visual is hidden while driving (unless the
+# joystick steering mode is on) — in FIX-20 the grey MOVE square
+# sat behind the steer buttons in the driving HUD.
+func set_joystick_visible(v: bool) -> void:
+	if _joystick_base != null:
+		_joystick_base.visible = v
 
 # The controls UIManager must NOT steal: touch buttons, the HUD pause
 # button and the minimap. Anything else (labels, panels) is inert —
@@ -93,15 +114,16 @@ func _point_on_blocking_control(pos: Vector2) -> bool:
 			return true
 	return false
 
-# FIX-20 joystick metrics by size setting: [base px, radius, knob px].
+# FIX-21 joystick metrics by size setting: [base px, radius, knob px].
+# Spec §5 starting point: ~120-150 logical-px visible diameter.
 func _joy_metrics() -> Array:
 	match Settings.joystick_size:
 		Settings.JoySize.SMALL:
-			return [140.0, 48.0, 56.0]
+			return [120.0, 44.0, 48.0]
 		Settings.JoySize.LARGE:
-			return [190.0, 68.0, 76.0]
+			return [160.0, 60.0, 64.0]
 		_:
-			return [160.0, 56.0, 64.0]
+			return [140.0, 52.0, 56.0]
 
 # The FIXED home of the joystick base, from the viewport size so it
 # stays in the safe area on any aspect ratio or resolution. Falls
@@ -128,6 +150,23 @@ func apply_layout() -> void:
 	_joystick_knob.size = Vector2(knob_px, knob_px)
 	_joy_knob_home = Vector2(base_px - knob_px, base_px - knob_px) * 0.5
 	_joystick_knob.position = _joy_knob_home
+	# Keep the circles circular at every size: corner radius is half
+	# the control's size (a square Panel with radius = half renders
+	# as a circle).
+	var ring := _joystick_base.get_node_or_null("Ring") as Panel
+	if ring != null:
+		var rs := ring.get_theme_stylebox("panel") as StyleBoxFlat
+		if rs != null:
+			rs.set_corner_radius_all(int(base_px * 0.5))
+	var knob := _joystick_knob as Panel
+	if knob != null:
+		var ks := knob.get_theme_stylebox("panel") as StyleBoxFlat
+		if ks != null:
+			ks.set_corner_radius_all(int(knob_px * 0.5))
+	# MOVE label sits just below the ring, centred, sized to the base.
+	if _move_label != null:
+		_move_label.position = Vector2(-base_px * 0.5, 6)
+		_move_label.size = Vector2(base_px, 20)
 
 func _viewport_size() -> Vector2:
 	var viewport := get_viewport()
@@ -177,21 +216,30 @@ func _update_joystick_knob(pos: Vector2) -> void:
 func _input(event: InputEvent) -> void:
 	if Game.state != Game.State.PLAYING or main_ref == null:
 		return
-	# Touch is only live on foot or while driving with the joystick
-	# steering mode; the buttons handle the rest. During the enter /
-	# exit transitions and while interacting, the joystick stays dead.
-	if Game.control_mode != Game.ControlMode.ON_FOOT and Game.control_mode != Game.ControlMode.INTERACTING and not (Game.control_mode == Game.ControlMode.IN_VEHICLE and Settings.steering_mode == Settings.Steering.JOYSTICK):
+	# FIX-21: the camera look area is live on foot AND while driving
+	# (any steering mode) — looking around must never steer the
+	# vehicle. In FIX-20 the gate below returned early while driving
+	# unless steering was Joystick mode, so the camera drag was dead
+	# in the default Buttons configuration. The JOYSTICK is live on
+	# foot / while interacting, and while driving only in
+	# joystick-steering mode. During enter/exit transitions both
+	# stay dead.
+	var driving := Game.control_mode == Game.ControlMode.IN_VEHICLE
+	var on_foot := Game.control_mode == Game.ControlMode.ON_FOOT or Game.control_mode == Game.ControlMode.INTERACTING
+	var joy_live := on_foot or (driving and Settings.steering_mode == Settings.Steering.JOYSTICK)
+	var cam_live := on_foot or driving
+	if not joy_live and not cam_live:
 		return
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
 			if _point_on_blocking_control(st.position):
 				return
-			if _joy_touch_index < 0 and _in_joystick_region(st.position):
+			if joy_live and _joy_touch_index < 0 and _in_joystick_region(st.position):
 				_start_joystick_touch(st.index)
 				_update_joystick_knob(st.position)
 				accept_event()
-			elif _cam_touch_index < 0 and _in_camera_region(st.position):
+			elif cam_live and _cam_touch_index < 0 and _in_camera_region(st.position):
 				_cam_touch_index = st.index
 				_cam_last_pos = st.position
 				accept_event()
@@ -223,7 +271,7 @@ func _input(event: InputEvent) -> void:
 		if mb.pressed:
 			if _point_on_blocking_control(mb.position):
 				return
-			if _in_joystick_region(mb.position):
+			if joy_live and _in_joystick_region(mb.position):
 				_mouse_joy_active = true
 				_knob_returning = false
 				_update_joystick_knob(mb.position)
