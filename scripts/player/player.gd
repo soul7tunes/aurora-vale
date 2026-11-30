@@ -104,7 +104,11 @@ func set_camera_yaw(y: float) -> void:
 	_camera_yaw = y
 
 func _physics_process(delta: float) -> void:
-	if Game.state != Game.State.PLAYING or Game.driving:
+	# FIX-19: movement only in ON_FOOT. While entering/exiting the
+	# vehicle Main moves the player directly (smooth transition), and
+	# while driving the player is hidden and seated — so skip
+	# move_and_slide here or it would fight the transition.
+	if Game.state != Game.State.PLAYING or Game.control_mode != Game.ControlMode.ON_FOOT:
 		velocity = Vector3.ZERO
 		_animate_idle(delta)
 		return
@@ -115,14 +119,19 @@ func _physics_process(delta: float) -> void:
 	var dir: Vector3 = (cam_basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	is_running = Input.is_action_pressed("sprint") or Game.touch_run or Game.touch_move.length() > 0.92
 	var speed := RUN_SPEED if is_running else WALK_SPEED
-	is_moving = dir.length() > 0.1
-	if is_moving:
-		velocity.x = dir.x * speed
-		velocity.z = dir.z * speed
+	var input_active := dir.length() > 0.1
+	# FIX-19: smooth acceleration and deceleration (was an instant
+	# velocity set, which felt twitchy and stopped dead).
+	var target_vx := dir.x * speed if input_active else 0.0
+	var target_vz := dir.z * speed if input_active else 0.0
+	var accel := 30.0 if input_active else 40.0
+	velocity.x = move_toward(velocity.x, target_vx, accel * delta)
+	velocity.z = move_toward(velocity.z, target_vz, accel * delta)
+	if input_active:
 		yaw = lerp_angle(yaw, atan2(dir.x, dir.z), 1.0 - exp(-12.0 * delta))
-	else:
-		velocity.x = move_toward(velocity.x, 0.0, 40.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 40.0 * delta)
+	# Walk animation follows the real speed, so the cycle keeps
+	# playing through the deceleration instead of freezing mid-step.
+	is_moving = Vector2(velocity.x, velocity.z).length() > 0.5
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	elif Input.is_action_just_pressed("jump") or Game.touch_jump:

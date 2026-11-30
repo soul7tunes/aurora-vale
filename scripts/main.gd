@@ -31,6 +31,21 @@ var _selftest_t0: int = 0
 var _selftest_stage: int = 0
 var _selftest_vehicle_start: Vector3 = Vector3.ZERO
 var _selftest_failures: Array[String] = []
+# FIX-19: the interaction prompt the UI shows ("ENTER VEHICLE",
+# "MOVE TO DRIVER SIDE", "Vehicle is moving…", or "" when too far)
+# and whether the E button may be used right now. Recomputed every
+# frame in _update_entry_prompt().
+var entry_prompt: String = ""
+var entry_allowed: bool = false
+# FIX-19: enter/exit transition state (smoothstep lerp of the player
+# from the door to the seat and back — never an instant teleport).
+var _transition_active: bool = false
+var _transition_t: float = 0.0
+var _transition_dur: float = 0.8
+var _transition_from: Vector3 = Vector3.ZERO
+var _transition_to: Vector3 = Vector3.ZERO
+var _transition_yaw_from: float = 0.0
+var _transition_yaw_to: float = 0.0
 
 func _ready() -> void:
 	randomize()
@@ -159,6 +174,8 @@ func _show_menu() -> void:
 	Game.set_state(Game.State.MENU)
 	rig.menu_orbit = true
 	rig.target = player
+	if vehicle != null:
+		vehicle.set_door_marker_visible(false)
 	AudioManager.start_music()
 	AudioManager.set_volumes()
 
@@ -166,7 +183,7 @@ func start_new_game() -> void:
 	Game.coins = 200
 	Game.playtime_sec = 0.0
 	Game.shards_collected = 0
-	Game.driving = false
+	Game.set_control_mode(Game.ControlMode.ON_FOOT)
 	_lights_restored = false
 	player.position = world.player_spawn
 	player.velocity = Vector3.ZERO
@@ -194,7 +211,7 @@ func continue_game() -> void:
 	vehicle.position = data.get("vehicle_pos", world.vehicle_spawn)
 	vehicle.rotation.y = float(data.get("vehicle_rot_y", 0.6))
 	vehicle.linear_velocity = Vector3.ZERO
-	Game.driving = false
+	Game.set_control_mode(Game.ControlMode.ON_FOOT)
 	_enter_playing()
 	mission.apply_loaded_state(String(data.get("mission_state", "idle")))
 	if mission.state == "done":
@@ -215,7 +232,7 @@ func quit_to_menu() -> void:
 	# player quits from the pause menu (the manual Save button is gone).
 	save_now()
 	Game.set_state(Game.State.MENU)
-	Game.driving = false
+	Game.set_control_mode(Game.ControlMode.ON_FOOT)
 	player.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_show_menu()
@@ -285,7 +302,7 @@ func pause_game() -> void:
 func _process(delta: float) -> void:
 	_update_lighting(delta)
 	if Game.state == Game.State.PLAYING:
-		_handle_enter_exit()
+		_handle_enter_exit(delta)
 		_update_rain_follow()
 	if _selftest:
 		_run_selftest(delta)
@@ -295,25 +312,162 @@ func _update_rain_follow() -> void:
 		var focus: Vector3 = vehicle.global_position if Game.driving else player.global_position
 		_rain.global_position = focus + Vector3(0, 12, 0)
 
-func _handle_enter_exit() -> void:
-	if Input.is_action_just_pressed("interact") or Game.touch_interact:
-		Game.touch_interact = false
-		if Game.driving:
-			if vehicle.linear_velocity.length() < 1.0:
-				Game.driving = false
-				player.visible = true
-				player.global_position = vehicle.global_position + vehicle.global_transform.basis.x * 2.2 + Vector3(0, 0.5, 0)
-				player.velocity = Vector3.ZERO
-				rig.target = player
-				rig.driving = false
-				AudioManager.stop_engine()
-		else:
-			if player.global_position.distance_to(vehicle.global_position) < 8.0:
-				Game.driving = true
-				player.visible = false
-				rig.target = vehicle
-				rig.driving = true
-				AudioManager.play_click()
+# FIX-19: the vehicle interaction state machine. ON_FOOT and
+# IN_VEHICLE are the stable states; ENTERING/EXITING are smooth
+# transitions (the player is moved from the door to the seat and back
+# over ~0.7 s, never teleported). Only the controls for the current
+# state are live — player.gd and mule.gd gate on control_mode, so a
+# transition never lets both sets of controls run at once.
+func _handle_enter_exit(delta: float) -> void:
+	match Game.control_mode:
+		Game.ControlMode.ON_FOOT:
+			_update_entry_prompt()
+			if Input.is_action_just_pressed("interact") or Game.touch_interact:
+				Game.touch_interact = false
+				_try_enter_vehicle()
+		Game.ControlMode.IN_VEHICLE:
+			if Input.is_action_just_pressed("interact") or Game.touch_interact:
+				Game.touch_interact = false
+				_try_exit_vehicle()
+		Game.ControlMode.ENTERING_VEHICLE, Game.ControlMode.EXITING_VEHICLE:
+			Game.touch_interact = false
+			_advance_transition(delta)
+
+# Recomputes the interaction prompt every frame while on foot. The
+# door marker is shown only while the player is on foot and near
+# enough to see it.
+func _update_entry_prompt() -> void:
+	var dist_vehicle: float = player.global_position.distance_to(vehicle.global_position)
+	var near: bool = dist_vehicle < Mule.PROMPT_RANGE
+	vehicle.set_door_marker_visible(near and Game.control_mode == Game.ControlMode.ON_FOOT)
+	if not near:
+		entry_prompt = ""
+		entry_allowed = false
+		return
+	if vehicle.is_moving():
+		entry_prompt = "Vehicle is moving…"
+		entry_allowed = false
+		return
+	if vehicle.can_enter_at(player.global_position):
+		entry_prompt = "ENTER VEHICLE  (E)"
+		entry_allowed = true
+	else:
+		entry_prompt = "MOVE TO DRIVER SIDE"
+		entry_allowed = false
+
+func _try_enter_vehicle() -> void:
+	if vehicle.is_seat_occupied():
+		return
+	if vehicle.is_moving():
+		Game.toast("The vehicle is moving.", "warning")
+		return
+	if not vehicle.can_enter_at(player.global_position):
+		Game.toast("Move to the driver side door.", "info")
+		return
+	Game.set_control_mode(Game.ControlMode.ENTERING_VEHICLE)
+	_transition_from = player.global_position
+	_transition_to = vehicle.seat_global()
+	_transition_yaw_from = player.yaw
+	var fwd := vehicle.global_transform.basis.z
+	_transition_yaw_to = atan2(fwd.x, fwd.z)
+	_transition_dur = 0.8
+	_transition_t = 0.0
+	_transition_active = true
+	AudioManager.play_click()
+
+func _try_exit_vehicle() -> void:
+	if vehicle.linear_velocity.length() > 1.0:
+		Game.toast("Stop the vehicle first.", "warning")
+		return
+	var exit_pos := _safe_exit_position()
+	if exit_pos == Vector3.INF:
+		Game.toast("No safe exit here — move the vehicle.", "warning")
+		return
+	Game.set_control_mode(Game.ControlMode.EXITING_VEHICLE)
+	player.visible = true
+	player.velocity = Vector3.ZERO
+	# Start the transition at the seat, then step out to the exit
+	# marker beside the driver door.
+	player.global_position = vehicle.seat_global()
+	_transition_from = vehicle.seat_global()
+	_transition_to = exit_pos
+	_transition_yaw_from = player.yaw
+	var out := (exit_pos - vehicle.global_position)
+	out.y = 0.0
+	_transition_yaw_to = atan2(out.x, out.z)
+	_transition_dur = 0.6
+	_transition_t = 0.0
+	_transition_active = true
+	rig.target = player
+	rig.driving = false
+	AudioManager.stop_engine()
+
+# Picks a safe exit spot: the driver-side marker first, then the
+# passenger side, then behind the vehicle. A spot is safe when a
+# 0.5 m sphere at body height overlaps nothing solid (house wall,
+# tree, lamp…) — the terrain is excluded by the sphere's height.
+# Returns Vector3.INF when no candidate is clear.
+func _safe_exit_position() -> Vector3:
+	for local in [Mule.EXIT_LOCAL, Vector3(2.3, 0.0, 0.55), Vector3(0.0, 0.0, -3.5)]:
+		var p := vehicle.to_global(local)
+		p.y = TerrainData.height_at(p.x, p.z) + 0.1
+		if _is_position_clear(p):
+			return p
+	return Vector3.INF
+
+func _is_position_clear(pos: Vector3) -> bool:
+	var space := get_world_3d().direct_space_state
+	var shape := SphereShape3D.new()
+	shape.radius = 0.5
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis(), pos + Vector3(0, 0.9, 0))
+	query.collision_mask = 1
+	query.exclude = [player.get_rid(), vehicle.get_rid()]
+	var hits := space.intersect_shape(query, 4)
+	return hits.is_empty()
+
+func _advance_transition(delta: float) -> void:
+	if not _transition_active:
+		return
+	_transition_t += delta / _transition_dur
+	var t := clampf(_transition_t, 0.0, 1.0)
+	var e := t * t * (3.0 - 2.0 * t)
+	var pos := _transition_from.lerp(_transition_to, e)
+	# Small arc — the step up into / down out of the cab.
+	pos.y += sin(e * PI) * 0.35
+	player.global_position = pos
+	player.yaw = lerp_angle(_transition_yaw_from, _transition_yaw_to, e)
+	player.rotation.y = player.yaw
+	if Game.control_mode == Game.ControlMode.ENTERING_VEHICLE and t > 0.7:
+		# Slip out of sight once inside the cab — a visible seated
+		# driver would clip the cab roof (see Scale_and_Dimensions.md).
+		player.visible = false
+	if t >= 1.0:
+		_transition_active = false
+		if Game.control_mode == Game.ControlMode.ENTERING_VEHICLE:
+			player.visible = false
+			_set_player_collision(false)
+			Game.set_control_mode(Game.ControlMode.IN_VEHICLE)
+			rig.target = vehicle
+			rig.driving = true
+		elif Game.control_mode == Game.ControlMode.EXITING_VEHICLE:
+			_set_player_collision(true)
+			player.velocity = Vector3.ZERO
+			Game.set_control_mode(Game.ControlMode.ON_FOOT)
+			rig.target = player
+			rig.driving = false
+
+# While seated the player's capsule must not collide with anything
+# (it would otherwise be left floating at the old seat spot while
+# the vehicle drives away). Restored on exit.
+func _set_player_collision(enabled: bool) -> void:
+	if enabled:
+		player.set_deferred("collision_layer", 1)
+		player.set_deferred("collision_mask", 1)
+	else:
+		player.set_deferred("collision_layer", 0)
+		player.set_deferred("collision_mask", 0)
 
 # ---------------- Headless self-test (only with --selftest) ----------------
 
@@ -381,29 +535,41 @@ func _run_selftest(_delta: float) -> void:
 					" static_mem_mb=", OS.get_static_memory_usage() / 1048576)
 				_selftest_check(mission.state == "done", "mission_deliver_to_done")
 				_selftest_check(Game.coins >= 350, "mission_reward_coins=%d" % Game.coins)
-				# Enter the vehicle and drive forward.
-				Game.driving = true
-				player.visible = false
-				rig.target = vehicle
-				rig.driving = true
-				_selftest_vehicle_start = vehicle.global_position
-				Input.action_press("move_forward")
+				# FIX-19: enter through the driver door (the real path,
+				# not a direct Game.driving set) and drive forward.
+				var door := vehicle.driver_door_global()
+				player.global_position = door + Vector3(0, 0.5, 0)
+				player.velocity = Vector3.ZERO
+				_selftest_check(vehicle.can_enter_at(player.global_position), "entry_allowed_at_driver_door")
+				_try_enter_vehicle()
 				_selftest_stage = 5
 				_selftest_frame = 0
 		5:
+			# Wait for the enter transition to land in IN_VEHICLE.
+			if Game.control_mode == Game.ControlMode.IN_VEHICLE:
+				_selftest_check(not player.visible, "player_hidden_when_seated")
+				_selftest_vehicle_start = vehicle.global_position
+				Input.action_press("move_forward")
+				_selftest_stage = 6
+				_selftest_frame = 0
+			elif _selftest_frame >= 300:
+				_selftest_check(false, "enter_transition_timeout")
+				_selftest_stage = 8
+				_selftest_frame = 0
+		6:
 			if _selftest_frame >= 180:
 				Input.action_release("move_forward")
-				print("SELFTEST_MEM stage=5 wall_ms=", Time.get_ticks_msec() - _selftest_t0,
+				print("SELFTEST_MEM stage=6 wall_ms=", Time.get_ticks_msec() - _selftest_t0,
 					" static_mem_mb=", OS.get_static_memory_usage() / 1048576)
 				var moved: float = vehicle.global_position.distance_to(_selftest_vehicle_start)
 				_selftest_check(moved > 3.0, "vehicle_drove_%.1fm" % moved)
 				_selftest_check(vehicle.speed_kmh > 1.0 or moved > 3.0, "vehicle_speed_kmh=%.1f" % vehicle.speed_kmh)
-				_selftest_stage = 6
+				_selftest_stage = 7
 				_selftest_frame = 0
-		6:
+		7:
 			# Save/load round-trip inside the running game.
 			# Save twice so a backup exists before the tamper test.
-			print("SELFTEST_S6 enter wall_ms=", Time.get_ticks_msec() - _selftest_t0)
+			print("SELFTEST_S7 enter wall_ms=", Time.get_ticks_msec() - _selftest_t0)
 			var ok := save_now()
 			ok = save_now() and ok
 			_selftest_check(ok, "save_now_ok")
@@ -424,8 +590,8 @@ func _run_selftest(_delta: float) -> void:
 				# Backup should still load (checksum fallback); tampered live must not win.
 				_selftest_check(not bad.is_empty(), "corrupt_falls_back_to_backup")
 				save_now()
-			_selftest_stage = 7
-		7:
+			_selftest_stage = 8
+		8:
 			if _selftest_failures.is_empty():
 				print("SELFTEST_PASS all checks green")
 			else:

@@ -12,6 +12,16 @@ const BRAKE_FORCE := 60.0
 const STEER_MAX_LOW := 0.55
 const STEER_MAX_HIGH := 0.14
 
+# FIX-19 driver-side entry (RHD — India: the driver sits on the
+# vehicle's RIGHT side). The Mule's forward is +Z local, so facing
+# +Z its right side is local -X. The door marker is beside the cab
+# (cab centre z=+0.55); the seat is inside the cab on that side.
+const DRIVER_DOOR_LOCAL := Vector3(-1.35, 0.0, 0.55)
+const SEAT_LOCAL := Vector3(-0.45, 1.05, 0.55)
+const EXIT_LOCAL := Vector3(-2.3, 0.0, 0.55)
+const ENTRY_RANGE := 2.4
+const PROMPT_RANGE := 8.0
+
 var speed_kmh: float = 0.0
 var headlights_on: bool = false
 var _wheels: Array[VehicleWheel3D] = []
@@ -20,6 +30,8 @@ var _brake_light_mat: StandardMaterial3D
 var _headlight_l: SpotLight3D
 var _headlight_r: SpotLight3D
 var _engine_started: bool = false
+var _door_marker: Node3D
+var _door_beam_mat: StandardMaterial3D
 
 func _ready() -> void:
 	mass = 1400.0
@@ -28,6 +40,7 @@ func _ready() -> void:
 	gravity_scale = 2.0
 	_build_body()
 	_build_wheels()
+	_build_door_marker()
 
 func _build_body() -> void:
 	var teal := StandardMaterial3D.new()
@@ -166,8 +179,82 @@ func set_headlights(on: bool) -> void:
 	_headlight_l.light_energy = e
 	_headlight_r.light_energy = e
 
+# FIX-19: driver-side entry points (global space) and the visible
+# door marker. The marker is a child of the vehicle so it follows it.
+func driver_door_global() -> Vector3:
+	return to_global(DRIVER_DOOR_LOCAL)
+
+func seat_global() -> Vector3:
+	return to_global(SEAT_LOCAL)
+
+func exit_global() -> Vector3:
+	return to_global(EXIT_LOCAL)
+
+func is_moving() -> bool:
+	return linear_velocity.length() > 0.5
+
+func is_seat_occupied() -> bool:
+	return Game.control_mode == Game.ControlMode.IN_VEHICLE
+
+# True only when the player is on the driver side AND close to the
+# door. The side check (local x < -0.9, outside the body on the
+# driver side) stops entry through the vehicle from the passenger
+# side or the front/back, which a bare distance check would allow.
+func can_enter_at(pos: Vector3) -> bool:
+	var local := to_local(pos)
+	if local.x > -0.9:
+		return false
+	return pos.distance_to(driver_door_global()) <= ENTRY_RANGE
+
+func set_door_marker_visible(v: bool) -> void:
+	if _door_marker != null:
+		_door_marker.visible = v
+
+func _build_door_marker() -> void:
+	_door_marker = Node3D.new()
+	_door_marker.name = "DoorMarker"
+	_door_marker.position = DRIVER_DOOR_LOCAL
+	# Ground ring at the door (local y -0.55 puts it on the terrain,
+	# since the vehicle origin sits ~0.6 m above ground).
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(1.0, 0.8, 0.3)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.75, 0.2)
+	ring_mat.emission_energy_multiplier = 1.6
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.55
+	torus.outer_radius = 0.75
+	ring.mesh = torus
+	ring.material_override = ring_mat
+	ring.rotation.x = PI / 2.0
+	ring.position.y = -0.55
+	_door_marker.add_child(ring)
+	# Vertical beam so the door is visible from a distance.
+	_door_beam_mat = StandardMaterial3D.new()
+	_door_beam_mat.albedo_color = Color(1.0, 0.8, 0.3, 0.55)
+	_door_beam_mat.emission_enabled = true
+	_door_beam_mat.emission = Color(1.0, 0.75, 0.2)
+	_door_beam_mat.emission_energy_multiplier = 1.2
+	_door_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var beam := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.12, 2.0, 0.12)
+	beam.mesh = bm
+	beam.material_override = _door_beam_mat
+	beam.position.y = 0.45
+	_door_marker.add_child(beam)
+	_door_marker.visible = false
+	add_child(_door_marker)
+
+func _process(_delta: float) -> void:
+	# Gentle pulse so the door marker reads as an interaction point.
+	if _door_marker != null and _door_marker.visible:
+		var p := 0.75 + 0.25 * sin(Time.get_ticks_msec() / 350.0)
+		_door_beam_mat.emission_energy_multiplier = 1.2 * p
+
 func _physics_process(delta: float) -> void:
-	if Game.state != Game.State.PLAYING or not Game.driving:
+	if Game.state != Game.State.PLAYING or Game.control_mode != Game.ControlMode.IN_VEHICLE:
 		engine_force = 0.0
 		brake = 0.0
 		speed_kmh = absf(linear_velocity.length()) * 3.6
@@ -197,15 +284,28 @@ func _physics_process(delta: float) -> void:
 	var target_steer := steer_input * steer_max
 	_steer = move_toward(_steer, target_steer, 3.0 * delta)
 	steering = _steer
+	# FIX-19 BRAKE: S brakes while moving forward and only reverses
+	# from a stop; the BRAKE touch button always brakes. REV and the
+	# joystick-down keep the FIX-16 behaviour (reverse first stops
+	# forward motion, then drives back at full speed).
+	var fwd_speed := linear_velocity.dot(global_transform.basis.z)
+	var brake_in := 0.0
+	if Input.is_action_pressed("move_back") and fwd_speed > 1.0:
+		brake_in = 1.0
+	if Game.touch_brake > 0.05:
+		brake_in = Game.touch_brake
 	# Engine: force falls off near top speed, the SAME both ways
 	# (FIX-16: reverse tops at the same speed as forward — the old
 	# 20 km/h cap and the 0.45 force factor are gone). Reverse also
 	# brakes forward motion: the negative force first stops the
-	# vehicle, then drives it back. No separate brake any more
-	# (FIX-16: BRAKE button became REV); Space = handbrake is the
-	# only brake.
+	# vehicle, then drives it back. FIX-19 brings a real BRAKE back:
+	# S while moving forward, or the BRAKE touch button. Space =
+	# handbrake is still the emergency brake.
 	var falloff := clampf(1.0 - speed_ms / max_speed_ms, 0.0, 1.0)
-	if reverse_in > 0.1 and throttle < 0.1:
+	if brake_in > 0.1:
+		engine_force = 0.0
+		brake = BRAKE_FORCE * 2.0
+	elif reverse_in > 0.1 and throttle < 0.1:
 		engine_force = -ENGINE_FORCE * reverse_in * (0.35 + 0.65 * falloff)
 		brake = 0.0
 	else:

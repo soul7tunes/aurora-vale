@@ -39,6 +39,7 @@ var _joy_home: Vector2 = Vector2(110, 352)
 # FIX-17: the touch buttons, re-laid-out per state (driving vs on foot).
 var _gas_btn: Button
 var _brake_btn: Button
+var _rev_btn: Button
 var _light_btn: Button
 var _act_btn: Button
 var _jump_btn: Button
@@ -624,13 +625,17 @@ func _build_touch() -> void:
 	_gas_btn.button_down.connect(func() -> void: Game.touch_throttle = 1.0)
 	_gas_btn.button_up.connect(func() -> void: Game.touch_throttle = 0.0)
 	touch_ui.add_child(_gas_btn)
-	# FIX-16: no separate BRAKE any more — the button in the brake's
-	# spot IS the reverse (REV). Hold it to go back at full speed
-	# (same top speed as forward); it also brakes forward motion.
-	# The old separate REV button is gone.
-	_brake_btn = _touch_button("REV", Vector2(-230, -130), Vector2(80, 70))
-	_brake_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
-	_brake_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
+	# FIX-16: the button in the brake's spot IS the reverse (REV).
+	# Hold it to go back at full speed (same top speed as forward);
+	# it also brakes forward motion. FIX-19 adds a real BRAKE button
+	# back beside it (the spec asks for both).
+	_rev_btn = _touch_button("REV", Vector2(-230, -130), Vector2(80, 70))
+	_rev_btn.button_down.connect(func() -> void: Game.touch_reverse = 1.0)
+	_rev_btn.button_up.connect(func() -> void: Game.touch_reverse = 0.0)
+	touch_ui.add_child(_rev_btn)
+	_brake_btn = _touch_button("BRAKE", Vector2(-320, -130), Vector2(80, 70))
+	_brake_btn.button_down.connect(func() -> void: Game.touch_brake = 1.0)
+	_brake_btn.button_up.connect(func() -> void: Game.touch_brake = 0.0)
 	touch_ui.add_child(_brake_btn)
 	# LIGHT: toggles the Mule's headlights (SpotLight3D beams, range
 	# 28 m). Keyboard L does the same; the button is the touch route.
@@ -712,10 +717,10 @@ func _apply_joystick_size() -> void:
 	_joystick_base.position = _joy_home - Vector2(base_px, base_px) * 0.5
 	_joystick_knob.position = Vector2(base_px - knob_px, base_px - knob_px) * 0.5
 
-# FIX-15: one button set, two layouts. Driving shows the pedals, REV and
-# LIGHT and shrinks E/JUMP; on foot hides them, grows E, and shows RUN.
-# The E button's visibility is proximity-gated (see _process): it only
-# appears on foot when the character is near the vehicle.
+# FIX-15: one button set, two layouts. Driving shows the pedals,
+# REV, BRAKE and LIGHT and shrinks E/JUMP; on foot hides them, grows
+# E, and shows RUN. FIX-19: the E button is gated on Main's entry
+# state (see _process) — it only appears on foot at the driver door.
 # NOTE: repositioning uses explicit offsets (_set_touch_rect), NOT
 # .position. Setting .position on a Control already in the tree stores
 # an ABSOLUTE position (Godot resolves the anchor at set time), so the
@@ -750,9 +755,13 @@ func _apply_controls_side() -> void:
 func _layout_touch() -> void:
 	var d := Game.driving
 	_gas_btn.visible = d
+	_rev_btn.visible = d
 	_brake_btn.visible = d
 	_light_btn.visible = d
 	_run_btn.visible = not d
+	# FIX-19: while seated the action button is the exit — label it
+	# EXIT so nobody has to guess; on foot it is the interact key.
+	_act_btn.text = "EXIT" if d else "E"
 	# FIX-17: driving shows the steer buttons OR the joystick, never
 	# both; on foot the joystick is always the move control.
 	var joy_mode := Settings.steering_mode == Settings.Steering.JOYSTICK
@@ -841,9 +850,9 @@ func _process(delta: float) -> void:
 	if Game.state != Game.State.PLAYING or main_ref == null:
 		return
 	# FIX-15: re-layout the touch buttons the moment the driving state
-	# flips, and gate the E button on proximity — it only appears on
-	# foot when the character is near the vehicle (enter radius 8 m),
-	# and while driving it is the exit button.
+	# flips. FIX-19: the E button is gated on Main's entry state — it
+	# only appears on foot at the driver door (entry_allowed), and
+	# while driving it is the exit button.
 	# FIX-17: also re-apply if the steering mode or controls side
 	# changed (Settings rows already call this live; this is the
 	# safety net for any other path).
@@ -852,8 +861,11 @@ func _process(delta: float) -> void:
 	if Settings.steering_mode != _touch_steering or Settings.controls_side != _touch_side:
 		_apply_controls_side()
 		_layout_touch()
-	var near_vehicle: bool = main_ref.player.global_position.distance_to(main_ref.vehicle.global_position) < 8.0
-	_act_btn.visible = Game.driving or near_vehicle
+	# FIX-19: the E button is the interact/exit key — it only appears
+	# when entry is actually allowed (at the driver door, vehicle
+	# stopped) or while seated (exit). Near the vehicle on the wrong
+	# side it stays hidden; the prompt explains why.
+	_act_btn.visible = Game.control_mode == Game.ControlMode.IN_VEHICLE or main_ref.entry_allowed
 	_light_btn.modulate = Color(1.0, 0.9, 0.4) if main_ref.vehicle.headlights_on else Color(1, 1, 1, 0.7)
 	_hud_timer += delta
 	if _hud_timer < 0.1:
@@ -868,10 +880,17 @@ func _process(delta: float) -> void:
 		_speed_label.visible = true
 	else:
 		_speed_label.visible = false
-	if Game.driving:
+	# FIX-19: the prompt comes from Main's entry state machine —
+	# ENTER VEHICLE only at the driver door, MOVE TO DRIVER SIDE from
+	# the wrong side, nothing when far away.
+	if Game.control_mode == Game.ControlMode.IN_VEHICLE:
 		_prompt_label.text = "E — Exit vehicle"
-	elif main_ref.player.global_position.distance_to(main_ref.vehicle.global_position) < 8.0:
-		_prompt_label.text = "E — Enter the Mule"
+	elif Game.control_mode == Game.ControlMode.ENTERING_VEHICLE:
+		_prompt_label.text = "Getting in…"
+	elif Game.control_mode == Game.ControlMode.EXITING_VEHICLE:
+		_prompt_label.text = "Getting out…"
+	elif main_ref.entry_prompt != "":
+		_prompt_label.text = main_ref.entry_prompt
 	else:
 		_prompt_label.text = "Walk to the Mule — then press E to drive"
 	_minimap.queue_redraw()

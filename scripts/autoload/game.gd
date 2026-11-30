@@ -5,6 +5,16 @@ extends Node
 
 enum State { MENU, PLAYING, PAUSED }
 
+# FIX-19: the vehicle interaction state machine. ON_FOOT and IN_VEHICLE
+# are the stable states; ENTERING/EXITING are the smooth transitions
+# between them (inputs are gated while a transition runs). `driving`
+# stays as a synced bool for the existing readers (vehicle, UI,
+# missions) — it is true only while IN_VEHICLE. Always change mode
+# through set_control_mode(), never by assigning `driving` directly.
+enum ControlMode { ON_FOOT, ENTERING_VEHICLE, IN_VEHICLE, EXITING_VEHICLE }
+
+var control_mode: int = ControlMode.ON_FOOT
+
 var state: int = State.MENU
 var coins: int = 200
 var playtime_sec: float = 0.0
@@ -19,6 +29,7 @@ var touch_move: Vector2 = Vector2.ZERO
 var touch_throttle: float = 0.0
 var touch_steer: float = 0.0
 var touch_reverse: float = 0.0
+var touch_brake: float = 0.0
 var touch_jump: bool = false
 var touch_interact: bool = false
 var touch_run: bool = false
@@ -27,6 +38,14 @@ signal coins_changed(value: int)
 signal state_changed(new_state: int)
 signal toast_requested(text: String, kind: String)
 signal mission_changed(new_state: String)
+signal control_mode_changed(new_mode: int)
+
+func set_control_mode(m: int) -> void:
+	if control_mode == m:
+		return
+	control_mode = m
+	driving = (m == ControlMode.IN_VEHICLE)
+	control_mode_changed.emit(m)
 
 func _ready() -> void:
 	_setup_input()
