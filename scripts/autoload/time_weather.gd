@@ -1,7 +1,7 @@
 extends Node
-# TimeWeather — day/night clock + weather. Full cycle = 4 real minutes
-# (24 in-game hours). Slice starts at golden hour (17:30) so the first
-# view is the game's signature light. Night is never black: moonlight +
+# TimeWeather — day/night clock + weather. Full cycle = 12 real minutes
+# (24 in-game hours, DAY_LENGTH_SEC = 720). Slice starts at 10:00 in
+# bright morning. Night is never black: moonlight +
 # lamps + headlights keep it readable.
 
 signal time_changed(hour: float)

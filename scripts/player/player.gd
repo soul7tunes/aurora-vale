@@ -24,7 +24,7 @@ const CROUCH_HEIGHT := 1.2
 # AnimationPlayer into _play_anim_state(): the state names and the
 # transitions are the integration point, and nothing else in the
 # controller needs to change to use them.
-enum AnimState { IDLE, WALK, JOG, SPRINT, JUMP_START, FALLING, LANDING, ENTER_VEHICLE, EXIT_VEHICLE, INTERACT, CROUCH_IDLE, CROUCH_WALK, STAND_UP }
+enum AnimState { IDLE, WALK, JOG, SPRINT, JUMP_START, FALLING, LANDING, ENTER_VEHICLE, EXIT_VEHICLE, INTERACT, CROUCH_IDLE, CROUCH_WALK, STAND_UP, VAULT }
 
 var yaw: float = 0.0
 var walk_phase: float = 0.0
@@ -38,6 +38,26 @@ var speed_band: float = 0.0
 # is blocked when something is overhead (_can_stand).
 var crouched: bool = false
 var _stand_timer: float = 0.0
+# FIX-22: sprint toggle state (Settings.sprint_mode == TOGGLE).
+# Flipped by Shift / the RUN button; cleared the moment the player
+# stops, crouches, enters the vehicle or the game leaves PLAYING.
+var _sprint_toggle: bool = false
+# FIX-22 vault: contextual, over low obstacles only (<= 1.3 m).
+# vault_available is recomputed every physics frame while moving;
+# the JUMP action vaults when it is true, jumps otherwise. The
+# vault is a smooth 0.45 s arc (never a teleport); the procedural
+# pose is a placeholder until real animation assets exist.
+const VAULT_HEIGHT_MAX := 1.3
+const VAULT_DUR := 0.45
+const VAULT_FORWARD := 1.8
+var vault_available: bool = false
+var vault_target: Vector3 = Vector3.ZERO
+var _vaulting: bool = false
+var _vault_t: float = 0.0
+var _vault_from: Vector3 = Vector3.ZERO
+var _vault_to: Vector3 = Vector3.ZERO
+var _vault_arc: float = 1.0
+var _vault_obstacle_h: float = 0.0
 var _col: CollisionShape3D
 var _cap: CapsuleShape3D
 
@@ -144,8 +164,31 @@ func _physics_process(delta: float) -> void:
 	if Game.state != Game.State.PLAYING or (Game.control_mode != Game.ControlMode.ON_FOOT and Game.control_mode != Game.ControlMode.INTERACTING):
 		velocity = Vector3.ZERO
 		# A crouch tap outside the on-foot modes must not fire later
-		# when the player exits the vehicle.
+		# when the player exits the vehicle. Same for a sprint toggle
+		# left on when the player entered the vehicle or paused.
 		Game.touch_crouch_toggle = false
+		_sprint_toggle = false
+		if Settings.sprint_mode == Settings.SprintMode.TOGGLE:
+			Game.touch_run = false
+		_update_anim_state(delta)
+		_animate(delta)
+		return
+	# FIX-22 vault: while vaulting the player follows the arc
+	# directly (no move_and_slide — the capsule must pass OVER the
+	# obstacle, not be stopped by it). The landing spot was verified
+	# clear before the vault started, so the player never lands
+	# inside geometry. Pausing freezes the vault; resuming continues it.
+	if _vaulting:
+		_vault_t += delta / VAULT_DUR
+		var t := clampf(_vault_t, 0.0, 1.0)
+		var pos := _vault_from.lerp(_vault_to, t)
+		pos.y = lerpf(_vault_from.y, _vault_to.y, t) + sin(t * PI) * _vault_arc
+		global_position = pos
+		velocity = Vector3.ZERO
+		if t >= 1.0:
+			_vaulting = false
+			global_position = _vault_to
+			velocity = Vector3.ZERO
 		_update_anim_state(delta)
 		_animate(delta)
 		return
@@ -185,7 +228,17 @@ func _physics_process(delta: float) -> void:
 	# sprints (7.0). The RUN button / Shift always sprints. Keyboard
 	# W is a jog; Shift is a sprint. FIX-21: crouched movement is
 	# always the slow crouch speed, whatever the input strength.
-	var sprint_held := Input.is_action_pressed("sprint") or Game.touch_run
+	# FIX-22 sprint modes. HOLD (default): Shift / RUN held sprints.
+	# TOGGLE: Shift or the RUN button flips sprint on/off; it ends
+	# the moment the player stops moving, crouches, or leaves the
+	# on-foot modes (cleared above and below).
+	var sprint_held: bool
+	if Settings.sprint_mode == Settings.SprintMode.TOGGLE:
+		if Input.is_action_just_pressed("sprint"):
+			_sprint_toggle = not _sprint_toggle
+		sprint_held = _sprint_toggle or Game.touch_run
+	else:
+		sprint_held = Input.is_action_pressed("sprint") or Game.touch_run
 	var speed := 0.0
 	if crouched:
 		speed = CROUCH_SPEED
@@ -201,6 +254,15 @@ func _physics_process(delta: float) -> void:
 	is_running = speed >= SPRINT_SPEED
 	speed_band = speed
 	var input_active := dir.length() > 0.1
+	if Settings.sprint_mode == Settings.SprintMode.TOGGLE and not input_active:
+		# Sprint ends when the player stops (spec §3.2).
+		_sprint_toggle = false
+		Game.touch_run = false
+	# FIX-22 vault availability: recomputed every physics frame
+	# while moving on foot. The prompt (ui_manager) reads this flag.
+	vault_available = false
+	if is_on_floor() and not crouched and input_active and Game.control_mode == Game.ControlMode.ON_FOOT:
+		vault_available = _check_vault(dir)
 	# Acceleration and deceleration instead of an instant velocity
 	# set (spec §2): velocity moves toward the target at accel*delta.
 	var target_vx := dir.x * speed if input_active else 0.0
@@ -216,7 +278,12 @@ func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	elif (Input.is_action_just_pressed("jump") or Game.touch_jump) and not crouched:
-		velocity.y = JUMP_VELOCITY
+		# FIX-22: the JUMP action vaults when a vault is available,
+		# jumps otherwise — one action, same on keyboard and touch.
+		if vault_available:
+			_start_vault()
+		else:
+			velocity.y = JUMP_VELOCITY
 		Game.touch_jump = false
 	elif crouched:
 		# A jump tapped while crouched must not fire on stand-up.
@@ -230,6 +297,11 @@ func set_crouched(v: bool) -> void:
 	if crouched == v:
 		return
 	crouched = v
+	if v:
+		# Sprint never survives crouching (spec §3.2/§3.3).
+		_sprint_toggle = false
+		if Settings.sprint_mode == Settings.SprintMode.TOGGLE:
+			Game.touch_run = false
 	if _cap != null:
 		_cap.height = CROUCH_HEIGHT if v else STAND_HEIGHT
 	if _col != null:
@@ -241,6 +313,82 @@ func _try_stand_up() -> void:
 		_stand_timer = 0.3
 	else:
 		Game.toast("No room to stand up.", "warning")
+
+# FIX-22 vault detection. Three checks, all with physics queries:
+# (1) something solid at chest height ~0.9 m ahead; (2) the top of
+# that obstacle, sampled at 0.9/1.2/1.5 m ahead, is between 0.4 and
+# 1.3 m above the player's feet (higher = a wall, never vaultable);
+# (3) the landing spot 1.8 m ahead is clear at body height and its
+# ground is within 0.6 m of the player's ground. A wide obstacle
+# fails (3) — the landing is still on it — so the vault cancels
+# safely instead of dropping the player into geometry.
+func _check_vault(dir: Vector3) -> bool:
+	if not is_on_floor() or crouched or _vaulting:
+		return false
+	var space := get_world_3d().direct_space_state
+	var fwd := Vector3(dir.x, 0, dir.z)
+	if fwd.length() < 0.1:
+		return false
+	fwd = fwd.normalized()
+	var feet := global_position
+	var probe := PhysicsShapeQueryParameters3D.new()
+	var sph := SphereShape3D.new()
+	sph.radius = 0.3
+	probe.shape = sph
+	probe.transform = Transform3D(Basis(), feet + fwd * 0.9 + Vector3(0, 1.0, 0))
+	probe.collision_mask = 1
+	probe.exclude = [get_rid()]
+	if space.intersect_shape(probe, 1).is_empty():
+		return false
+	var top_h := 0.0
+	# NOTE: the sample list must be typed (Array[float]) — iterating
+	# an untyped literal makes `d` a Variant and `from` uninferred.
+	var samples: Array[float] = [0.9, 1.2, 1.5]
+	for d in samples:
+		var from := feet + fwd * d + Vector3(0, 2.5, 0)
+		var q := PhysicsRayQueryParameters3D.create(from, feet + fwd * d + Vector3(0, -1.0, 0))
+		q.collision_mask = 1
+		q.exclude = [get_rid()]
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		top_h = maxf(top_h, (hit["position"] as Vector3).y - feet.y)
+	if top_h < 0.4 or top_h > VAULT_HEIGHT_MAX:
+		return false
+	var land := feet + fwd * VAULT_FORWARD
+	var land_probe := PhysicsShapeQueryParameters3D.new()
+	var lsph := SphereShape3D.new()
+	lsph.radius = 0.4
+	land_probe.shape = lsph
+	land_probe.transform = Transform3D(Basis(), land + Vector3(0, 0.9, 0))
+	land_probe.collision_mask = 1
+	land_probe.exclude = [get_rid()]
+	if not space.intersect_shape(land_probe, 1).is_empty():
+		return false
+	var gq := PhysicsRayQueryParameters3D.create(land + Vector3(0, 3.0, 0), land + Vector3(0, -3.0, 0))
+	gq.collision_mask = 1
+	gq.exclude = [get_rid()]
+	var g_hit := space.intersect_ray(gq)
+	if g_hit.is_empty():
+		return false
+	var ground_y := (g_hit["position"] as Vector3).y
+	if absf(ground_y - feet.y) > 0.6:
+		return false
+	_vault_obstacle_h = top_h
+	vault_target = Vector3(land.x, ground_y, land.z)
+	return true
+
+func _start_vault() -> void:
+	if not vault_available or _vaulting:
+		return
+	_vaulting = true
+	_vault_t = 0.0
+	_vault_from = global_position
+	_vault_to = vault_target
+	# Arc clears the obstacle top by 0.4 m.
+	_vault_arc = _vault_obstacle_h + 0.4
+	vault_available = false
+	velocity = Vector3.ZERO
 
 # Would the full standing capsule fit here? A sphere/capsule query
 # above the player — a low ceiling, a vehicle roof or a branch
@@ -261,6 +409,11 @@ func _can_stand() -> bool:
 # the state machine and the movement never disagree. Landing is a
 # short timed state after touching down from a fall.
 func _update_anim_state(delta: float) -> void:
+	# FIX-22: the vault has its own state (procedural tucked pose
+	# until real animation assets exist).
+	if _vaulting:
+		anim_state = AnimState.VAULT
+		return
 	if Game.control_mode == Game.ControlMode.ENTERING_VEHICLE:
 		anim_state = AnimState.ENTER_VEHICLE
 		return
@@ -332,6 +485,16 @@ func _animate(delta: float) -> void:
 			_leg_r.rotation.x = -0.3
 			_arm_l.rotation.x = -0.6
 			_arm_r.rotation.x = -0.6
+		AnimState.VAULT:
+			# FIX-22: procedural vault pose (placeholder) — legs
+			# tucked, arms reaching forward, body low over the
+			# obstacle. The pose is driven by the vault state, not
+			# by a real animation asset.
+			_leg_l.rotation.x = lerpf(_leg_l.rotation.x, 1.0, 1.0 - exp(-10.0 * delta))
+			_leg_r.rotation.x = lerpf(_leg_r.rotation.x, 0.6, 1.0 - exp(-10.0 * delta))
+			_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -1.2, 1.0 - exp(-10.0 * delta))
+			_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -1.2, 1.0 - exp(-10.0 * delta))
+			_body.position.y = lerpf(_body.position.y, 0.05, 1.0 - exp(-10.0 * delta))
 		AnimState.LANDING:
 			_leg_l.rotation.x = lerpf(_leg_l.rotation.x, 0.5, 1.0 - exp(-10.0 * delta))
 			_leg_r.rotation.x = lerpf(_leg_r.rotation.x, -0.5, 1.0 - exp(-10.0 * delta))

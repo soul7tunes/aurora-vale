@@ -55,16 +55,31 @@ func _process(_delta: float) -> void:
 	elif state == "deliver" and actor_pos.distance_to(_world.dock_pos) < 4.5:
 		_complete()
 	# Shard pickups.
+	# FIX-22: the reward is granted only when Game.mark_shard_collected()
+	# accepts the shard's persistent id. A shard that is already in the
+	# collected-ids list (e.g. visible again after a bad load) is hidden
+	# but grants nothing — duplicate rewards are impossible.
 	for shard in _world.shards:
 		if bool(shard.get_meta("collected")):
 			continue
 		if actor_pos.distance_to(shard.global_position) < 2.5:
+			var sid: String = String(shard.get_meta("shard_id", ""))
 			shard.set_meta("collected", true)
 			shard.visible = false
-			Game.shards_collected += 1
+			if sid == "" or not Game.mark_shard_collected(sid):
+				continue
 			Game.add_coins(SHARD_COINS)
 			Game.toast("Aurora Shard found! +%d coins (%d/3)" % [SHARD_COINS, Game.shards_collected], "reward")
 			AudioManager.play_coin()
+
+func apply_loaded_shard_ids(ids: Array) -> void:
+	# FIX-22: restore exactly the shards recorded in the save file.
+	# Collected shards stay hidden (and uncollectable); the rest stay.
+	for shard in _world.shards:
+		var sid: String = String(shard.get_meta("shard_id", ""))
+		var done: bool = ids.has(sid)
+		shard.set_meta("collected", done)
+		shard.visible = not done
 
 func _complete() -> void:
 	state = "done"

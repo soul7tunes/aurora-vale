@@ -262,6 +262,9 @@ func _physics_process(delta: float) -> void:
 	var steer_input := Input.get_axis("move_left", "move_right")
 	if absf(Game.touch_steer) > 0.05:
 		steer_input = Game.touch_steer
+	# FIX-22: steering sensitivity (Settings, 0.5-2.0, default 1.0)
+	# scales the steering input before the speed-sensitive steering.
+	steer_input = clampf(steer_input * Settings.steering_sensitivity, -1.0, 1.0)
 	var throttle := Input.get_action_strength("move_forward")
 	var reverse_in := Input.get_action_strength("move_back")
 	if Game.touch_throttle > 0.05:

@@ -80,14 +80,22 @@ func _build_terrain() -> void:
 			var x: float = (float(gx) - (GRID - 1) / 2.0) * CELL
 			var z: float = (float(gz) - (GRID - 1) / 2.0) * CELL
 			heights[gz * GRID + gx] = TerrainData.height_at(x, z)
+	# FIX-22 (Phase E): triangle winding. In Godot 4 the front face
+	# of a triangle is CLOCKWISE when viewed from the front, and
+	# generate_normals() follows that convention. The previous order
+	# (i0,i2,i1) / (i1,i2,i3) is counter-clockwise viewed from above,
+	# so every generated normal pointed DOWN (mean Y -0.92, measured
+	# 2 Dec 2026): the sun contributed nothing, the terrain was lit
+	# only by weak sky ambient (dark), and the beige fog then washed
+	# it to pale cream. Reversed order gives up-facing normals.
 	for gz in range(GRID - 1):
 		for gx in range(GRID - 1):
 			var i0 := gz * GRID + gx
 			var i1 := i0 + 1
 			var i2 := i0 + GRID
 			var i3 := i2 + 1
-			_add_terrain_tri(st, heights, i0, i2, i1)
-			_add_terrain_tri(st, heights, i1, i2, i3)
+			_add_terrain_tri(st, heights, i0, i1, i2)
+			_add_terrain_tri(st, heights, i1, i3, i2)
 	st.generate_normals()
 	var mesh := st.commit()
 	var ground_mat := StandardMaterial3D.new()
@@ -185,18 +193,23 @@ func _build_road() -> void:
 	add_child(mi)
 
 func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
+	# FIX-22 (Phase E): same winding fix as the terrain. The previous
+	# (a,b,c)+(a,c,d) order is counter-clockwise viewed from above,
+	# so generate_normals() gave the road straight-down normals
+	# (mean Y -1.0, measured 2 Dec 2026) and the sun never lit it.
+	# Reversed order (a,c,b)+(a,d,c) gives up-facing normals.
 	st.set_color(col)
 	st.add_vertex(a)
+	st.set_color(col)
+	st.add_vertex(c)
 	st.set_color(col)
 	st.add_vertex(b)
 	st.set_color(col)
-	st.add_vertex(c)
-	st.set_color(col)
 	st.add_vertex(a)
 	st.set_color(col)
-	st.add_vertex(c)
-	st.set_color(col)
 	st.add_vertex(d)
+	st.set_color(col)
+	st.add_vertex(c)
 
 func _build_bridge() -> void:
 	# Wooden bridge where the road crosses the stream (east point of loop).
@@ -474,6 +487,7 @@ func _build_foliage() -> void:
 	_multimesh(canopy_mesh, _mat(Color(0.16, 0.42, 0.18), 0.95), canopy_t, "TreeCanopies")
 	# Rocks near the rim and hills.
 	var rock_t: Array[Transform3D] = []
+	var rock_radii: Array[float] = []
 	tries = 0
 	while rock_t.size() < 70 and tries < 2000:
 		tries += 1
@@ -487,6 +501,8 @@ func _build_foliage() -> void:
 		var s := Vector3(rng.randf_range(0.5, 1.6), rng.randf_range(0.4, 1.0), rng.randf_range(0.5, 1.6))
 		var rot := Basis(Vector3.UP, rng.randf() * TAU).scaled(s)
 		rock_t.append(Transform3D(rot, Vector3(x, h + 0.2, z)))
+		# FIX-22: the collider radius is the rock's widest extent.
+		rock_radii.append(maxf(s.x, maxf(s.y, s.z)))
 	var rock_mesh := SphereMesh.new()
 	rock_mesh.radius = 1.0
 	rock_mesh.height = 2.0
@@ -515,6 +531,34 @@ func _build_foliage() -> void:
 	grass_mesh.bottom_radius = 0.35
 	grass_mesh.height = 0.6
 	_multimesh(grass_mesh, _mat(Color(0.45, 0.62, 0.25), 1.0), grass_t, "Grass")
+	# FIX-22: collision for major trees + large rocks (audit B2).
+	# ONE StaticBody3D with a shape per trunk/rock — grouped
+	# geometry, not one physics body per object (200 shapes in one
+	# static body is cheap: static shapes never pair with each
+	# other). Grass stays non-collidable by design — decorative,
+	# 450 tufts, no gameplay value in blocking it. Trees are kept
+	# >= 9 m and rocks >= 8 m from the road, so the colliders never
+	# block the road itself.
+	var foliage_body := StaticBody3D.new()
+	foliage_body.name = "FoliageCollision"
+	for t in trunk_t:
+		var col := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 0.35
+		cyl.height = 2.2
+		col.shape = cyl
+		col.transform = t
+		foliage_body.add_child(col)
+	for i in range(rock_t.size()):
+		var rcol := CollisionShape3D.new()
+		var sph := SphereShape3D.new()
+		sph.radius = rock_radii[i]
+		rcol.shape = sph
+		# A sphere needs no rotation; identity basis avoids any
+		# non-uniform-scale issue from the visual transform.
+		rcol.transform = Transform3D(Basis(), rock_t[i].origin)
+		foliage_body.add_child(rcol)
+	add_child(foliage_body)
 
 func _make_lamp(pos: Vector3, with_light: bool) -> void:
 	var lamp := Node3D.new()
@@ -641,7 +685,8 @@ func _build_shards() -> void:
 		Vector3(60.0, 0, -60.0),
 		Vector3(-10.0, 0, 120.0),
 	]
-	for p in shard_positions:
+	for i in range(shard_positions.size()):
+		var p: Vector3 = shard_positions[i]
 		var shard := Node3D.new()
 		shard.position = Vector3(p.x, TerrainData.height_at(p.x, p.z) + 1.2, p.z)
 		var gem := MeshInstance3D.new()
@@ -658,6 +703,9 @@ func _build_shards() -> void:
 		gem.material_override = gmat
 		shard.add_child(gem)
 		shard.set_meta("collected", false)
+		# FIX-22: stable persistent id — the save file records which
+		# exact shards were collected, not just how many.
+		shard.set_meta("shard_id", "shard_%d" % i)
 		shards.append(shard)
 		add_child(shard)
 

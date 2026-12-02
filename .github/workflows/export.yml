@@ -56,13 +56,22 @@ jobs:
           # textured scenes with no GPU. It is not a project error.
           # (Terrain3D demo assets, the source of these lines, are deleted
           #  in CI before import; this exclusion is defense in depth.)
-          # Known exit-time artifact, excluded (fix-13): 'ERROR: 2 resources
-          # still in use at exit' — the AudioManager's audio streams
-          # (music OGG + synthesized pad) are released by the engine at
-          # exit; the check runs before that completes. It is not a project
-          # error and the game runs clean. Proper stream cleanup is an M3 item.
-          # Narrowed in fix-14 (ChatGPT review): match ONLY the known count
-          # (2), so a different leak (e.g. 5 resources) still fails the check.
+          # Known exit-time artifact, excluded (fix-13, root-caused fix-22):
+          # 'ERROR: 2 resources still in use at exit' — the two resources
+          # are ALWAYS the OGG music track (AudioStreamOggVorbis +
+          # OggPacketSequence) plus its two playback objects. Root cause,
+          # verified 1 Dec 2026: the OGG playback is released
+          # asynchronously by the audio thread, and at engine quit there
+          # is no tick left to process the stop — AudioManager._exit_tree()
+          # DOES run and DOES stop() every player, yet the leak persists.
+          # Proof it is the playing OGG, not project code: with music
+          # never started the run is leak-free, and the project's own
+          # synthesized WAV streams never leak. Real user exits go
+          # through Main.quit_game(), which stops the music a frame
+          # before quitting so the release is processed. This is an
+          # engine-level shutdown warning, not a project-owned leak;
+          # the exclusion matches ONLY the exact count (2), so a
+          # different leak (e.g. 5 resources) still fails the check.
           if grep -iE "ERROR|SCRIPT ERROR" import.log smoke.log | grep -v "Godot Engine" | grep -v 'Parameter "t" is null' | grep -v "texture_2d_get" | grep -v "2 resources still in use at exit" ; then echo "ERRORS FOUND - see logs"; exit 1; fi
           echo "No errors in headless logs."
 

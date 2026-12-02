@@ -3,10 +3,11 @@ extends Node
 # Persists to user://settings.cfg. Quality changes apply live where possible.
 
 enum Quality { LOW, MEDIUM, HIGH, AUTO }
-enum Steering { BUTTONS, JOYSTICK }
+enum Steering { BUTTONS, JOYSTICK, WHEEL }
 enum ControlsSide { LEFT, RIGHT }
 enum JoySize { SMALL, MEDIUM, LARGE }
 enum CrouchMode { TOGGLE, HOLD }
+enum SprintMode { HOLD, TOGGLE }
 
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -30,6 +31,23 @@ var joystick_size: int = JoySize.MEDIUM
 # hold optional).
 var camera_distance: float = 5.0
 var crouch_mode: int = CrouchMode.TOGGLE
+# FIX-22: sprint behaviour (hold default, toggle optional) and
+# steering sensitivity (0.5-2.0, default 1.0 — multiplies the
+# steering input before the Mule's speed-sensitive steering).
+var sprint_mode: int = SprintMode.HOLD
+var steering_sensitivity: float = 1.0
+# FIX-22: HUD customization. hud_offsets maps a control id
+# ("joystick", "jump", "run", "crouch", "act", "gas", "brake",
+# "rev", "light", "recenter", "steer_l", "steer_r") to its offset
+# in screen pixels from the default layout. hud_scale scales all
+# touch controls (0.8-1.3), hud_opacity their opacity (0.4-1.0).
+var hud_offsets: Dictionary = {}
+var hud_scale: float = 1.0
+var hud_opacity: float = 1.0
+
+func hud_offset(id: String) -> Vector2:
+	var v = hud_offsets.get(id, Vector2.ZERO)
+	return v if v is Vector2 else Vector2.ZERO
 
 var _applied_quality: int = Quality.MEDIUM
 
@@ -98,6 +116,11 @@ func save_settings() -> void:
 	cfg.set_value("controls", "joystick_size", joystick_size)
 	cfg.set_value("controls", "camera_distance", camera_distance)
 	cfg.set_value("controls", "crouch_mode", crouch_mode)
+	cfg.set_value("controls", "sprint_mode", sprint_mode)
+	cfg.set_value("controls", "steering_sensitivity", steering_sensitivity)
+	cfg.set_value("hud", "offsets", hud_offsets)
+	cfg.set_value("hud", "scale", hud_scale)
+	cfg.set_value("hud", "opacity", hud_opacity)
 	cfg.set_value("accessibility", "font_scale", font_scale)
 	cfg.set_value("accessibility", "subtitles", subtitles)
 	cfg.save(SETTINGS_PATH)
@@ -118,5 +141,11 @@ func load_settings() -> void:
 	joystick_size = int(cfg.get_value("controls", "joystick_size", JoySize.MEDIUM))
 	camera_distance = clampf(float(cfg.get_value("controls", "camera_distance", 5.0)), 4.0, 6.5)
 	crouch_mode = int(cfg.get_value("controls", "crouch_mode", CrouchMode.TOGGLE))
+	sprint_mode = int(cfg.get_value("controls", "sprint_mode", SprintMode.HOLD))
+	steering_sensitivity = clampf(float(cfg.get_value("controls", "steering_sensitivity", 1.0)), 0.5, 2.0)
+	var offs = cfg.get_value("hud", "offsets", {})
+	hud_offsets = offs if offs is Dictionary else {}
+	hud_scale = clampf(float(cfg.get_value("hud", "scale", 1.0)), 0.8, 1.3)
+	hud_opacity = clampf(float(cfg.get_value("hud", "opacity", 1.0)), 0.4, 1.0)
 	font_scale = float(cfg.get_value("accessibility", "font_scale", 1.0))
 	subtitles = bool(cfg.get_value("accessibility", "subtitles", true))

@@ -121,8 +121,13 @@ func _make_pad_loop() -> AudioStreamWAV:
 
 func _exit_tree() -> void:
 	# Stop every player and drop stream refs before the audio server shuts
-	# down. Without this, the still-playing loop playbacks (engine/music)
-	# and their AudioStreamWAV resources leak at exit (ObjectDB warning).
+	# down. This releases the project's own synthesized streams cleanly
+	# (verified: no leak when the OGG music never plays). The OGG music
+	# playback itself is released asynchronously by the audio thread, so
+	# at engine quit there may be no tick left to process the stop —
+	# see the export.yml smoke-test comment for the root-cause note.
+	# Real user exits go through Main.quit_game(), which stops the
+	# music a frame before quitting so the release is processed.
 	for p in [_sfx_player, _ui_player, _engine_player, _music_player]:
 		if p:
 			p.stop()

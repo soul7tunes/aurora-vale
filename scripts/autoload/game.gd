@@ -28,6 +28,22 @@ var reduce_motion: bool = false
 var show_touch: bool = false
 var mission_state: String = "idle"  # idle | pickup | deliver | done
 var shards_collected: int = 0
+# FIX-22: per-shard persistent IDs. shards_collected is the count;
+# collected_shard_ids is the source of truth (which exact shards).
+# mark_shard_collected() returns false when the id is already
+# collected, so a duplicate pickup can never grant a second reward.
+var collected_shard_ids: Array = []
+
+func mark_shard_collected(shard_id: String) -> bool:
+	if collected_shard_ids.has(shard_id):
+		return false
+	collected_shard_ids.append(shard_id)
+	shards_collected = collected_shard_ids.size()
+	return true
+
+func reset_shards() -> void:
+	collected_shard_ids.clear()
+	shards_collected = 0
 
 # Touch input state, written by the touch UI, read by player/vehicle.
 var touch_move: Vector2 = Vector2.ZERO
@@ -42,6 +58,25 @@ var touch_run: bool = false
 var touch_crouch_toggle: bool = false
 var touch_crouch_held: bool = false
 var touch_recenter: bool = false
+
+# FIX-22: release every touch input at once. Called when the game
+# pauses — a finger lifted while paused never reaches
+# TouchControls._input (it ignores events while PAUSED), so without
+# this the joystick/throttle would stay held after resume (stuck
+# input, spec §14). Buttons re-assert their own state on the next
+# press; the safe default on pause is "released".
+func clear_touch_inputs() -> void:
+	touch_move = Vector2.ZERO
+	touch_throttle = 0.0
+	touch_steer = 0.0
+	touch_reverse = 0.0
+	touch_brake = 0.0
+	touch_jump = false
+	touch_interact = false
+	touch_run = false
+	touch_crouch_toggle = false
+	touch_crouch_held = false
+	touch_recenter = false
 
 signal coins_changed(value: int)
 signal state_changed(new_state: int)

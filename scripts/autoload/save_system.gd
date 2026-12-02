@@ -3,7 +3,7 @@ extends Node
 # FNV-1a checksum, version field, autosave fallback.
 # Save file: user://savegame.dat ; backup: user://savegame.bak
 
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 const SAVE_PATH := "user://savegame.dat"
 const TEMP_PATH := "user://savegame.tmp"
 const BACKUP_PATH := "user://savegame.bak"
@@ -17,7 +17,7 @@ func _fnv1a(data: PackedByteArray) -> int:
 
 func build_save_dict(player_pos: Vector3, vehicle_pos: Vector3, vehicle_rot_y: float,
 		coins: int, mission_state: String, time_of_day: float, playtime_sec: float,
-		shards: int) -> Dictionary:
+		shards: int, shard_ids: Array) -> Dictionary:
 	return {
 		"save_version": SAVE_VERSION,
 		"player_pos": player_pos,
@@ -28,6 +28,9 @@ func build_save_dict(player_pos: Vector3, vehicle_pos: Vector3, vehicle_rot_y: f
 		"time_of_day": time_of_day,
 		"playtime_sec": playtime_sec,
 		"shards_collected": shards,
+		# FIX-22: which exact shards were collected (persistent ids).
+		# The count alone cannot restore them without respawning.
+		"shards_collected_ids": shard_ids,
 	}
 
 func save_game(data: Dictionary) -> bool:
@@ -87,10 +90,24 @@ func _load_one(path: String) -> Dictionary:
 	var data = bytes_to_var(payload)
 	if typeof(data) != TYPE_DICTIONARY:
 		return {}
-	if int(data.get("save_version", 0)) != SAVE_VERSION:
-		push_warning("SaveSystem: save version %s != %s" % [data.get("save_version", 0), SAVE_VERSION])
-		return {}
-	return data
+	var ver: int = int(data.get("save_version", 0))
+	if ver == SAVE_VERSION:
+		return data
+	if ver == 2:
+		# FIX-22 migration: v2 saves recorded only the shard COUNT, not
+		# which shards. Map the count to the FIRST N shard ids. This
+		# preserves the coin total and prevents duplicate rewards; it
+		# cannot know which exact shards a v2 player collected, so the
+		# first N is the documented approximation.
+		var n: int = mini(int(data.get("shards_collected", 0)), 3)
+		var ids: Array = []
+		for i in range(n):
+			ids.append("shard_%d" % i)
+		data["shards_collected_ids"] = ids
+		data["save_version"] = SAVE_VERSION
+		return data
+	push_warning("SaveSystem: save version %s != %s" % [ver, SAVE_VERSION])
+	return {}
 
 func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
